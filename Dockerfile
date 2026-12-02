@@ -1,0 +1,23 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+
+COPY pyproject.toml README.md ./
+COPY src ./src
+
+RUN pip install --no-cache-dir ".[browser]" \
+    && playwright install --with-deps chromium
+
+RUN useradd --create-home --uid 10001 sandbox \
+    && mkdir -p /workspace \
+    && chown -R sandbox:sandbox /workspace /app
+
+USER sandbox
+
+ENV WORKSPACE_ROOT=/workspace \
+    HOST=0.0.0.0 \
+    PORT=8080
+
+EXPOSE 8080
+
+CMD ["trussium-mcp-sandbox"]

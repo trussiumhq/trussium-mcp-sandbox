@@ -1,0 +1,97 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: trussium-mcp-sandbox
+  namespace: trussium-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: trussium-mcp-sandbox
+  template:
+    metadata:
+      labels:
+        app: trussium-mcp-sandbox
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: mcp-sandbox
+          image: ghcr.io/trussiumhq/trussium-mcp-sandbox:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: WORKSPACE_ROOT
+              value: /workspace
+            - name: MCP_SANDBOX_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: trussium-mcp-sandbox
+                  key: token
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: 8080
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1536Mi
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+      volumes:
+        - name: workspace
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trussium-mcp-sandbox
+  namespace: trussium-system
+spec:
+  selector:
+    app: trussium-mcp-sandbox
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trussium-mcp-sandbox
+  namespace: trussium-system
+spec:
+  podSelector:
+    matchLabels:
+      app: trussium-mcp-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trussium
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 169.254.169.254/32
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
