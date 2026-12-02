@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import io
 import os
 import sys
 import tempfile
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
+
+from PIL import Image
 
 
 class DesktopError(Exception):
@@ -19,7 +22,7 @@ class DesktopError(Exception):
 class DesktopSession(Protocol):
     """Unified protocol implemented by OS-specific desktop UI drivers."""
 
-    async def screenshot(self) -> dict[str, object]: ...
+    async def screenshot(self, *, max_dim: int | None = None) -> dict[str, object]: ...
 
     async def click(
         self,
@@ -87,18 +90,75 @@ async def _run_checked(
     return stdout.decode("utf-8", errors="replace").strip()
 
 
+def _resolve_max_dim(max_dim: int | None, default_max_dim: int | None = None) -> int | None:
+    """Resolve effective max screenshot dimension from explicit arg, default, or SCREENSHOT_MAX_DIM."""
+    if max_dim is not None:
+        if max_dim <= 0:
+            raise DesktopError("max_dim must be a positive integer")
+        return max_dim
+    if default_max_dim is not None:
+        if default_max_dim <= 0:
+            raise DesktopError("screenshot_max_dim must be a positive integer")
+        return default_max_dim
+    raw = os.environ.get("SCREENSHOT_MAX_DIM", "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = int(raw)
+    except ValueError as exc:
+        raise DesktopError("SCREENSHOT_MAX_DIM must be a positive integer") from exc
+    if parsed <= 0:
+        raise DesktopError("SCREENSHOT_MAX_DIM must be a positive integer")
+    return parsed
+
+
+def _downscale_png_bytes(png_bytes: bytes, max_dim: int | None) -> bytes:
+    """Proportionally downscale PNG bytes when max(width, height) exceeds max_dim."""
+    if max_dim is None:
+        return png_bytes
+    with Image.open(io.BytesIO(png_bytes)) as img:
+        if max(img.size) <= max_dim:
+            return png_bytes
+        resized = img.copy()
+        resized.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        resized.save(out, format="PNG")
+        return out.getvalue()
+
+
+def _encode_screenshot(
+    tmp_path: Path,
+    *,
+    max_dim: int | None,
+    default_max_dim: int | None = None,
+) -> str:
+    effective_max_dim = _resolve_max_dim(max_dim, default_max_dim)
+    raw = _downscale_png_bytes(tmp_path.read_bytes(), effective_max_dim)
+    return base64.b64encode(raw).decode("ascii")
+
+
 class MacOSDesktopSession:
     """Host-native macOS driver (screencapture, cliclick, osascript/Accessibility)."""
 
-    def __init__(self, *, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        runner: CommandRunner | None = None,
+        screenshot_max_dim: int | None = None,
+    ) -> None:
         self._runner = runner or SubprocessRunner()
+        self._screenshot_max_dim = screenshot_max_dim
 
-    async def screenshot(self) -> dict[str, object]:
+    async def screenshot(self, *, max_dim: int | None = None) -> dict[str, object]:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
             await _run_checked(self._runner, ["screencapture", "-x", "-t", "png", str(tmp_path)])
-            encoded = base64.b64encode(tmp_path.read_bytes()).decode("ascii")
+            encoded = _encode_screenshot(
+                tmp_path,
+                max_dim=max_dim,
+                default_max_dim=self._screenshot_max_dim,
+            )
         finally:
             tmp_path.unlink(missing_ok=True)
         return {"media_type": "image/png", "data": encoded, "os": "macos"}
@@ -204,17 +264,19 @@ class LinuxDesktopSession:
         mode: Literal["x11", "wayland", "xvfb"] = "x11",
         display: str | None = None,
         runner: CommandRunner | None = None,
+        screenshot_max_dim: int | None = None,
     ) -> None:
         self._mode = mode
         self._display = display or os.environ.get("DISPLAY", ":99" if mode == "xvfb" else ":0")
         self._runner = runner or SubprocessRunner()
+        self._screenshot_max_dim = screenshot_max_dim
 
     def _env(self) -> dict[str, str] | None:
         if self._mode == "wayland":
             return None
         return {"DISPLAY": self._display}
 
-    async def screenshot(self) -> dict[str, object]:
+    async def screenshot(self, *, max_dim: int | None = None) -> dict[str, object]:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
@@ -224,7 +286,11 @@ class LinuxDesktopSession:
                 else ["scrot", "-o", str(tmp_path)]
             )
             await _run_checked(self._runner, cmd, env=self._env())
-            encoded = base64.b64encode(tmp_path.read_bytes()).decode("ascii")
+            encoded = _encode_screenshot(
+                tmp_path,
+                max_dim=max_dim,
+                default_max_dim=self._screenshot_max_dim,
+            )
         finally:
             tmp_path.unlink(missing_ok=True)
         return {"media_type": "image/png", "data": encoded, "os": f"linux-{self._mode}"}
@@ -302,10 +368,16 @@ class LinuxDesktopSession:
 class WindowsDesktopSession:
     """Host-native Windows driver using PowerShell + Win32 / .NET UI Automation."""
 
-    def __init__(self, *, runner: CommandRunner | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        runner: CommandRunner | None = None,
+        screenshot_max_dim: int | None = None,
+    ) -> None:
         self._runner = runner or SubprocessRunner()
+        self._screenshot_max_dim = screenshot_max_dim
 
-    async def screenshot(self) -> dict[str, object]:
+    async def screenshot(self, *, max_dim: int | None = None) -> dict[str, object]:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
@@ -318,7 +390,11 @@ class WindowsDesktopSession:
                 f"$bmp.Save('{tmp_path}',[System.Drawing.Imaging.ImageFormat]::Png)"
             )
             await _run_checked(self._runner, ["powershell", "-NoProfile", "-Command", script])
-            encoded = base64.b64encode(tmp_path.read_bytes()).decode("ascii")
+            encoded = _encode_screenshot(
+                tmp_path,
+                max_dim=max_dim,
+                default_max_dim=self._screenshot_max_dim,
+            )
         finally:
             tmp_path.unlink(missing_ok=True)
         return {"media_type": "image/png", "data": encoded, "os": "windows"}

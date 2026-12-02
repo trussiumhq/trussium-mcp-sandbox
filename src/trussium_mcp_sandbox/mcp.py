@@ -88,6 +88,11 @@ class ScreenshotArgs(BaseModel):
     full_page: bool = False
 
 
+class DesktopScreenshotArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    max_dim: int | None = Field(default=None, ge=64, le=8192)
+
+
 class EmptyArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -205,7 +210,7 @@ def create_mcp_router(
         {
             "name": "desktop_screenshot",
             "description": "Capture a base64 PNG screenshot of the native OS desktop.",
-            "inputSchema": EmptyArgs.model_json_schema(),
+            "inputSchema": DesktopScreenshotArgs.model_json_schema(),
         },
         {
             "name": "desktop_click",
@@ -284,8 +289,8 @@ def create_mcp_router(
         return await browser.screenshot(full_page=parsed.full_page)
 
     async def _call_desktop_screenshot(args: dict[str, Any]) -> dict[str, object]:
-        EmptyArgs.model_validate(args)
-        return await desktop.screenshot()
+        parsed = DesktopScreenshotArgs.model_validate(args)
+        return await desktop.screenshot(max_dim=parsed.max_dim)
 
     async def _call_desktop_click(args: dict[str, Any]) -> dict[str, object]:
         parsed = DesktopClickArgs.model_validate(args)
