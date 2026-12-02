@@ -1,0 +1,14 @@
+services:
+  mcp-sandbox:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      WORKSPACE_ROOT: /workspace
+      MCP_SANDBOX_TOKEN: ${MCP_SANDBOX_TOKEN:-dev-sandbox-token}
+    volumes:
+      - ./workspace:/workspace
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

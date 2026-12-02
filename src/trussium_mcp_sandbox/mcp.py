@@ -1,0 +1,276 @@
+"""Authenticated JSON-RPC 2.0 MCP router (/v1/mcp) for coding and browser tools."""
+
+from __future__ import annotations
+
+import hmac
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from trussium_mcp_sandbox.browser import BrowserError, BrowserSession
+from trussium_mcp_sandbox.workspace import WorkspaceError, WorkspaceToolbox
+
+_MAX_REQUEST_BYTES = 1_048_576
+
+
+class MCPRequest(BaseModel):
+    """Strict JSON-RPC 2.0 request envelope."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    jsonrpc: str = Field(pattern="^2\\.0$")
+    id: int | str | None
+    method: str = Field(min_length=1, max_length=64)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReadFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    path: str = Field(min_length=1, max_length=512)
+    start_line: int = Field(default=1, ge=1)
+    end_line: int = Field(default=200, ge=1, le=2000)
+
+
+class WriteFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    path: str = Field(min_length=1, max_length=512)
+    content: str
+    overwrite: bool = False
+
+
+class EditFileArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    path: str = Field(min_length=1, max_length=512)
+    target: str = Field(min_length=1)
+    replacement: str
+
+
+class SearchFilesArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    query: str = Field(min_length=1, max_length=500)
+    path: str = Field(default=".", min_length=1, max_length=512)
+
+
+class RunCommandArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    command: str = Field(min_length=1, max_length=4000)
+    timeout_seconds: int = Field(default=30, ge=1, le=120)
+
+
+class NavigateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    url: str = Field(min_length=1, max_length=2048)
+
+
+class ClickArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    selector: str = Field(min_length=1, max_length=512)
+
+
+class TypeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    selector: str = Field(min_length=1, max_length=512)
+    text: str = Field(max_length=4000)
+
+
+class ScrollArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    delta_x: int = Field(default=0, ge=-5000, le=5000)
+    delta_y: int = Field(default=500, ge=-5000, le=5000)
+
+
+class ScreenshotArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    full_page: bool = False
+
+
+def _ok(request_id: int | str | None, result: dict[str, Any]) -> dict[str, Any]:
+    return {"jsonrpc": "2.0", "id": request_id, "result": result}
+
+
+def _err(
+    request_id: int | str | None,
+    code: int,
+    message: str,
+    *,
+    status_code: int = 200,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=status_code,
+        content={"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}},
+    )
+
+
+def _authorized(request: Request, expected_token: str | None) -> bool:
+    if not expected_token:
+        return False
+    auth_header = request.headers.get("authorization", "")
+    if not auth_header.startswith("Bearer "):
+        return False
+    provided = auth_header.removeprefix("Bearer ").strip()
+    return hmac.compare_digest(provided, expected_token)
+
+
+def create_mcp_router(
+    *,
+    workspace: WorkspaceToolbox,
+    browser: BrowserSession,
+    auth_token: str | None,
+) -> APIRouter:
+    router = APIRouter()
+
+    tool_specs: list[dict[str, Any]] = [
+        {
+            "name": "read_file",
+            "description": "Read lines from a file inside the workspace.",
+            "inputSchema": ReadFileArgs.model_json_schema(),
+        },
+        {
+            "name": "write_file",
+            "description": "Write a file inside the workspace.",
+            "inputSchema": WriteFileArgs.model_json_schema(),
+        },
+        {
+            "name": "edit_file",
+            "description": "Replace target text inside a workspace file.",
+            "inputSchema": EditFileArgs.model_json_schema(),
+        },
+        {
+            "name": "search_files",
+            "description": "Search for a string across workspace files.",
+            "inputSchema": SearchFilesArgs.model_json_schema(),
+        },
+        {
+            "name": "run_command",
+            "description": "Execute a shell command inside the workspace root.",
+            "inputSchema": RunCommandArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_navigate",
+            "description": "Navigate the headless browser to an http(s) URL.",
+            "inputSchema": NavigateArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_click",
+            "description": "Click an element matching a selector in the browser.",
+            "inputSchema": ClickArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_type",
+            "description": "Type text into an input matching a selector.",
+            "inputSchema": TypeArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_scroll",
+            "description": "Scroll the browser viewport.",
+            "inputSchema": ScrollArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_screenshot",
+            "description": "Capture a base64 PNG screenshot of the browser viewport.",
+            "inputSchema": ScreenshotArgs.model_json_schema(),
+        },
+    ]
+
+    async def _call_read_file(args: dict[str, Any]) -> dict[str, object]:
+        parsed = ReadFileArgs.model_validate(args)
+        return workspace.read_file(
+            parsed.path,
+            start_line=parsed.start_line,
+            end_line=parsed.end_line,
+        )
+
+    async def _call_write_file(args: dict[str, Any]) -> dict[str, object]:
+        parsed = WriteFileArgs.model_validate(args)
+        return workspace.write_file(parsed.path, parsed.content, overwrite=parsed.overwrite)
+
+    async def _call_edit_file(args: dict[str, Any]) -> dict[str, object]:
+        parsed = EditFileArgs.model_validate(args)
+        return workspace.edit_file(parsed.path, parsed.target, parsed.replacement)
+
+    async def _call_search_files(args: dict[str, Any]) -> dict[str, object]:
+        parsed = SearchFilesArgs.model_validate(args)
+        return workspace.search_files(parsed.query, path=parsed.path)
+
+    async def _call_run_command(args: dict[str, Any]) -> dict[str, object]:
+        parsed = RunCommandArgs.model_validate(args)
+        return await workspace.run_command(parsed.command, timeout_seconds=parsed.timeout_seconds)
+
+    async def _call_navigate(args: dict[str, Any]) -> dict[str, object]:
+        parsed = NavigateArgs.model_validate(args)
+        return await browser.navigate(parsed.url)
+
+    async def _call_click(args: dict[str, Any]) -> dict[str, object]:
+        parsed = ClickArgs.model_validate(args)
+        return await browser.click(parsed.selector)
+
+    async def _call_type(args: dict[str, Any]) -> dict[str, object]:
+        parsed = TypeArgs.model_validate(args)
+        return await browser.type_text(parsed.selector, parsed.text)
+
+    async def _call_scroll(args: dict[str, Any]) -> dict[str, object]:
+        parsed = ScrollArgs.model_validate(args)
+        return await browser.scroll(parsed.delta_x, parsed.delta_y)
+
+    async def _call_screenshot(args: dict[str, Any]) -> dict[str, object]:
+        parsed = ScreenshotArgs.model_validate(args)
+        return await browser.screenshot(full_page=parsed.full_page)
+
+    handlers: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, object]]]] = {
+        "read_file": _call_read_file,
+        "write_file": _call_write_file,
+        "edit_file": _call_edit_file,
+        "search_files": _call_search_files,
+        "run_command": _call_run_command,
+        "browser_navigate": _call_navigate,
+        "browser_click": _call_click,
+        "browser_type": _call_type,
+        "browser_scroll": _call_scroll,
+        "browser_screenshot": _call_screenshot,
+    }
+
+    @router.post("/v1/mcp")
+    async def mcp_endpoint(request: Request) -> Any:
+        if not _authorized(request, auth_token):
+            return JSONResponse(status_code=401, content={"detail": "unauthorized"})
+
+        raw = await request.body()
+        if len(raw) > _MAX_REQUEST_BYTES:
+            return _err(None, -32600, "request too large", status_code=413)
+
+        try:
+            payload = await request.json()
+            rpc = MCPRequest.model_validate(payload)
+        except (ValueError, ValidationError):
+            return _err(None, -32600, "invalid JSON-RPC request", status_code=400)
+
+        if rpc.method == "ping":
+            return _ok(rpc.id, {})
+        if rpc.method == "tools/list":
+            return _ok(rpc.id, {"tools": tool_specs})
+        if rpc.method != "tools/call":
+            return _err(rpc.id, -32601, f"method not found: {rpc.method}")
+
+        tool_name = rpc.params.get("name")
+        arguments = rpc.params.get("arguments", {})
+        if not isinstance(tool_name, str) or tool_name not in handlers:
+            return _err(rpc.id, -32602, f"unknown tool: {tool_name}")
+        if not isinstance(arguments, dict):
+            return _err(rpc.id, -32602, "arguments must be an object")
+
+        try:
+            result = await handlers[tool_name](arguments)
+        except ValidationError as exc:
+            return _err(rpc.id, -32602, f"invalid arguments: {exc.errors()[0]['msg']}")
+        except (WorkspaceError, BrowserError) as exc:
+            return _ok(
+                rpc.id,
+                {"isError": True, "structuredContent": {"error": str(exc)}},
+            )
+
+        return _ok(rpc.id, {"isError": False, "structuredContent": result})
+
+    return router
