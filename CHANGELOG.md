@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.2.0 (2026-12-02)
+
+### Features
+
+- **desktop**: Add configurable max-dimension screenshot downscaling
+  ([#10](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/10),
+  [`a5dea8f`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a5dea8f595c9085043e35c88de78e066346cd24c))
+
+
 ## v0.1.1 (2026-12-02)
 
 ### Bug Fixes
