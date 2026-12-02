@@ -58,7 +58,7 @@ jobs:
           tools = rpc("tools/list", {})
           names = {t["name"] for t in tools["result"]["tools"]}
           assert "browser_navigate" in names and "browser_screenshot" in names, names
-          nav = rpc("tools/call", {"name": "browser_navigate", "arguments": {"url": "data:text/html,<h1>Trussium CI</h1>"}})
+          nav = rpc("tools/call", {"name": "browser_navigate", "arguments": {"url": "https://example.com"}})
           assert not nav["result"].get("isError"), nav
           shot = rpc("tools/call", {"name": "browser_screenshot", "arguments": {}})
           assert not shot["result"].get("isError"), shot
