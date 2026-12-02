@@ -1,0 +1,34 @@
+# CHANGELOG
+
+<!-- version list -->
+
+## v0.1.1 (2026-12-02)
+
+### Bug Fixes
+
+- **ci**: Pass --name chart-testing to kind load docker-image
+  ([#8](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/8),
+  [`252d337`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/252d3374ba404623a0924ce8f3a8b771f9be0d56))
+
+- **ci**: Use https://example.com in browser_navigate smoke test
+  ([#8](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/8),
+  [`252d337`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/252d3374ba404623a0924ce8f3a8b771f9be0d56))
+
+- **docker**: Install libatomic1 for Playwright node driver
+  ([#8](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/8),
+  [`252d337`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/252d3374ba404623a0924ce8f3a8b771f9be0d56))
+
+- **docker**: Share Playwright browser path with non-root sandbox user
+  ([#8](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/8),
+  [`252d337`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/252d3374ba404623a0924ce8f3a8b771f9be0d56))
+
+### Continuous Integration
+
+- Add Docker Compose, Playwright, and kind Kubernetes smoke tests
+  ([#8](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/8),
+  [`252d337`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/252d3374ba404623a0924ce8f3a8b771f9be0d56))
+
+
+## v0.1.0 (2026-12-02)
+
+- Initial Release
