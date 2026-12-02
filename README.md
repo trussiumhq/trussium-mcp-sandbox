@@ -9,6 +9,10 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
   * `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
 * **Browser Computer Use (Playwright Chromium)**:
   * `browser_navigate`, `browser_click`, `browser_type`, `browser_scroll`, `browser_screenshot` (returns base64 PNG)
+* **Native OS Desktop UI (`DesktopSession`)**:
+  * `desktop_screenshot`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `app_list_windows`, `app_focus`
+  * Select backend via `DESKTOP_BACKEND` (`macos`, `linux-x11`, `linux-wayland`, `linux-xvfb`, `windows`) or auto-detect from `sys.platform`.
+  * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the terminal/Python process running the server, and keep host-native approval gates enabled.
 
 ## Local Run (Docker Compose)
 

@@ -33,7 +33,18 @@ class RunCommandArgs(BaseModel):
 
 class SandboxPolicyAdapter:
     async def authorize(self, request: ToolAuthorizationRequest) -> ToolAuthorizationResult:
-        if request.tool_name in {"write_file", "edit_file", "run_command", "browser_click", "browser_type"}:
+        if request.tool_name in {
+            "write_file",
+            "edit_file",
+            "run_command",
+            "browser_click",
+            "browser_type",
+            "desktop_click",
+            "desktop_type",
+            "desktop_hotkey",
+            "desktop_scroll",
+            "app_focus",
+        }:
             return ToolAuthorizationResult(
                 decision=ToolAuthorizationDecision.APPROVAL_REQUIRED,
                 reason="side_effecting_sandbox_action",

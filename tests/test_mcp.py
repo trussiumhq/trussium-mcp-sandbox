@@ -3,10 +3,43 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 from fastapi.testclient import TestClient
 
 from trussium_mcp_sandbox.app import create_app
+
+
+class FakeDesktopSession:
+    """Offline fake desktop session for MCP contract tests."""
+
+    async def screenshot(self) -> dict[str, object]:
+        return {"media_type": "image/png", "data": "ZGVza3RvcA==", "os": "macos"}
+
+    async def click(
+        self,
+        x: int,
+        y: int,
+        *,
+        button: Literal["left", "right", "middle"] = "left",
+        clicks: int = 1,
+    ) -> dict[str, object]:
+        return {"x": x, "y": y, "button": button, "clicks": clicks}
+
+    async def type_text(self, text: str) -> dict[str, object]:
+        return {"typed_length": len(text)}
+
+    async def hotkey(self, keys: list[str]) -> dict[str, object]:
+        return {"keys": keys}
+
+    async def scroll(self, delta_x: int, delta_y: int) -> dict[str, object]:
+        return {"delta_x": delta_x, "delta_y": delta_y}
+
+    async def list_windows(self) -> dict[str, object]:
+        return {"windows": ["Finder", "Notes"], "os": "macos"}
+
+    async def focus_app(self, app_name: str) -> dict[str, object]:
+        return {"focused": app_name, "os": "macos"}
 
 
 class FakeBrowserSession:
@@ -35,6 +68,7 @@ def test_mcp_requires_bearer_auth(tmp_path: Path) -> None:
     app = create_app(
         workspace_root=tmp_path,
         browser=FakeBrowserSession(),
+        desktop=FakeDesktopSession(),
         auth_token="secret-token",
     )
     client = TestClient(app)
@@ -47,6 +81,7 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
     app = create_app(
         workspace_root=tmp_path,
         browser=FakeBrowserSession(),
+        desktop=FakeDesktopSession(),
         auth_token="secret-token",
     )
     client = TestClient(app)
@@ -67,6 +102,31 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
         "browser_scroll",
         "browser_screenshot",
     }.issubset(names)
+    assert {
+        "desktop_screenshot",
+        "desktop_click",
+        "desktop_type",
+        "desktop_hotkey",
+        "desktop_scroll",
+        "app_list_windows",
+        "app_focus",
+    }.issubset(names)
+
+    desktop_res = client.post(
+        "/v1/mcp",
+        headers=headers,
+        json={
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "desktop_screenshot", "arguments": {}},
+        },
+    )
+    assert desktop_res.json()["result"]["structuredContent"] == {
+        "media_type": "image/png",
+        "data": "ZGVza3RvcA==",
+        "os": "macos",
+    }
 
     write_res = client.post(
         "/v1/mcp",

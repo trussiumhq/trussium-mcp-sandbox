@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import hmac
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from trussium_mcp_sandbox.browser import BrowserError, BrowserSession
+from trussium_mcp_sandbox.desktop import DesktopError, DesktopSession
 from trussium_mcp_sandbox.workspace import WorkspaceError, WorkspaceToolbox
 
 _MAX_REQUEST_BYTES = 1_048_576
@@ -87,6 +88,33 @@ class ScreenshotArgs(BaseModel):
     full_page: bool = False
 
 
+class EmptyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class DesktopClickArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+    button: Literal["left", "right", "middle"] = "left"
+    clicks: int = Field(default=1, ge=1, le=3)
+
+
+class DesktopTypeArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    text: str = Field(min_length=1, max_length=4000)
+
+
+class DesktopHotkeyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    keys: list[str] = Field(min_length=1, max_length=5)
+
+
+class AppFocusArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    app_name: str = Field(min_length=1, max_length=256)
+
+
 def _ok(request_id: int | str | None, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -118,6 +146,7 @@ def create_mcp_router(
     *,
     workspace: WorkspaceToolbox,
     browser: BrowserSession,
+    desktop: DesktopSession,
     auth_token: str | None,
 ) -> APIRouter:
     router = APIRouter()
@@ -173,6 +202,41 @@ def create_mcp_router(
             "description": "Capture a base64 PNG screenshot of the browser viewport.",
             "inputSchema": ScreenshotArgs.model_json_schema(),
         },
+        {
+            "name": "desktop_screenshot",
+            "description": "Capture a base64 PNG screenshot of the native OS desktop.",
+            "inputSchema": EmptyArgs.model_json_schema(),
+        },
+        {
+            "name": "desktop_click",
+            "description": "Click at (x, y) coordinates on the native OS desktop.",
+            "inputSchema": DesktopClickArgs.model_json_schema(),
+        },
+        {
+            "name": "desktop_type",
+            "description": "Type text into the currently focused native OS application.",
+            "inputSchema": DesktopTypeArgs.model_json_schema(),
+        },
+        {
+            "name": "desktop_hotkey",
+            "description": "Press a key combination (e.g. ['cmd', 's']) on the native OS.",
+            "inputSchema": DesktopHotkeyArgs.model_json_schema(),
+        },
+        {
+            "name": "desktop_scroll",
+            "description": "Scroll vertically or horizontally on the native OS desktop.",
+            "inputSchema": ScrollArgs.model_json_schema(),
+        },
+        {
+            "name": "app_list_windows",
+            "description": "List visible windows or applications on the native OS.",
+            "inputSchema": EmptyArgs.model_json_schema(),
+        },
+        {
+            "name": "app_focus",
+            "description": "Launch or bring a native OS application to focus.",
+            "inputSchema": AppFocusArgs.model_json_schema(),
+        },
     ]
 
     async def _call_read_file(args: dict[str, Any]) -> dict[str, object]:
@@ -219,6 +283,39 @@ def create_mcp_router(
         parsed = ScreenshotArgs.model_validate(args)
         return await browser.screenshot(full_page=parsed.full_page)
 
+    async def _call_desktop_screenshot(args: dict[str, Any]) -> dict[str, object]:
+        EmptyArgs.model_validate(args)
+        return await desktop.screenshot()
+
+    async def _call_desktop_click(args: dict[str, Any]) -> dict[str, object]:
+        parsed = DesktopClickArgs.model_validate(args)
+        return await desktop.click(
+            parsed.x,
+            parsed.y,
+            button=parsed.button,
+            clicks=parsed.clicks,
+        )
+
+    async def _call_desktop_type(args: dict[str, Any]) -> dict[str, object]:
+        parsed = DesktopTypeArgs.model_validate(args)
+        return await desktop.type_text(parsed.text)
+
+    async def _call_desktop_hotkey(args: dict[str, Any]) -> dict[str, object]:
+        parsed = DesktopHotkeyArgs.model_validate(args)
+        return await desktop.hotkey(parsed.keys)
+
+    async def _call_desktop_scroll(args: dict[str, Any]) -> dict[str, object]:
+        parsed = ScrollArgs.model_validate(args)
+        return await desktop.scroll(parsed.delta_x, parsed.delta_y)
+
+    async def _call_app_list_windows(args: dict[str, Any]) -> dict[str, object]:
+        EmptyArgs.model_validate(args)
+        return await desktop.list_windows()
+
+    async def _call_app_focus(args: dict[str, Any]) -> dict[str, object]:
+        parsed = AppFocusArgs.model_validate(args)
+        return await desktop.focus_app(parsed.app_name)
+
     handlers: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, object]]]] = {
         "read_file": _call_read_file,
         "write_file": _call_write_file,
@@ -230,6 +327,13 @@ def create_mcp_router(
         "browser_type": _call_type,
         "browser_scroll": _call_scroll,
         "browser_screenshot": _call_screenshot,
+        "desktop_screenshot": _call_desktop_screenshot,
+        "desktop_click": _call_desktop_click,
+        "desktop_type": _call_desktop_type,
+        "desktop_hotkey": _call_desktop_hotkey,
+        "desktop_scroll": _call_desktop_scroll,
+        "app_list_windows": _call_app_list_windows,
+        "app_focus": _call_app_focus,
     }
 
     @router.post("/v1/mcp")
@@ -265,7 +369,7 @@ def create_mcp_router(
             result = await handlers[tool_name](arguments)
         except ValidationError as exc:
             return _err(rpc.id, -32602, f"invalid arguments: {exc.errors()[0]['msg']}")
-        except (WorkspaceError, BrowserError) as exc:
+        except (WorkspaceError, BrowserError, DesktopError) as exc:
             return _ok(
                 rpc.id,
                 {"isError": True, "structuredContent": {"error": str(exc)}},
