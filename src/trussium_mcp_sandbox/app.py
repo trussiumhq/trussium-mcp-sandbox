@@ -11,6 +11,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
+from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
 from trussium_mcp_sandbox.mcp import create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
@@ -19,12 +20,14 @@ def create_app(
     *,
     workspace_root: Path | None = None,
     browser: BrowserSession | None = None,
+    desktop: DesktopSession | None = None,
     auth_token: str | None = None,
 ) -> FastAPI:
     root = workspace_root or Path(os.environ.get("WORKSPACE_ROOT", "/workspace"))
     token = auth_token if auth_token is not None else os.environ.get("MCP_SANDBOX_TOKEN")
     toolbox = WorkspaceToolbox(root)
     browser_session = browser or PlaywrightBrowserSession()
+    desktop_session = desktop or create_desktop_session()
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -43,6 +46,7 @@ def create_app(
         create_mcp_router(
             workspace=toolbox,
             browser=browser_session,
+            desktop=desktop_session,
             auth_token=token,
         )
     )
