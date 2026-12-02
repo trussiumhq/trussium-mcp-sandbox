@@ -70,7 +70,7 @@ jobs:
       - name: Load image and apply Kubernetes manifests
         run: |
           docker build -t ghcr.io/trussiumhq/trussium-mcp-sandbox:latest .
-          kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest
+          kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest --name chart-testing
           kubectl create namespace trussium-system
           kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
           kubectl apply -f deploy/kubernetes.yaml
