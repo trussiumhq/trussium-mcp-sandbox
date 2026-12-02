@@ -23,3 +23,57 @@ jobs:
       - run: uv run ruff format --check src tests
       - run: uv run mypy src tests
       - run: uv run pytest
+
+  container-and-k8s:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Validate and smoke-test Docker Compose (including Playwright browser_screenshot)
+        run: |
+          mkdir -p workspace && chmod 777 workspace
+          docker compose config --quiet
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health/live; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8080/health/live
+          python3 - <<'PY'
+          import json, urllib.request
+
+          def rpc(method, params):
+              req = urllib.request.Request(
+                  "http://127.0.0.1:8080/v1/mcp",
+                  data=json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode(),
+                  headers={
+                      "Content-Type": "application/json",
+                      "Authorization": "Bearer dev-sandbox-token",
+                  },
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  return json.loads(resp.read().decode())
+
+          tools = rpc("tools/list", {})
+          names = {t["name"] for t in tools["result"]["tools"]}
+          assert "browser_navigate" in names and "browser_screenshot" in names, names
+          nav = rpc("tools/call", {"name": "browser_navigate", "arguments": {"url": "https://example.com"}})
+          assert not nav["result"].get("isError"), nav
+          shot = rpc("tools/call", {"name": "browser_screenshot", "arguments": {}})
+          assert not shot["result"].get("isError"), shot
+          print("Compose + Playwright MCP smoke test passed:", len(names), "tools")
+          PY
+          docker compose down -v
+      - name: Provision kind cluster and verify deploy/kubernetes.yaml
+        uses: helm/kind-action@v1
+      - name: Load image and apply Kubernetes manifests
+        run: |
+          docker build -t ghcr.io/trussiumhq/trussium-mcp-sandbox:latest .
+          kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest --name chart-testing
+          kubectl create namespace trussium-system
+          kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
+          kubectl apply -f deploy/kubernetes.yaml
+          kubectl -n trussium-system patch deployment/trussium-mcp-sandbox -p '{"spec":{"template":{"spec":{"containers":[{"name":"mcp-sandbox","imagePullPolicy":"IfNotPresent"}]}}}}'
+          kubectl -n trussium-system rollout status deployment/trussium-mcp-sandbox --timeout=120s
+          kubectl -n trussium-system get networkpolicy trussium-mcp-sandbox -o yaml
