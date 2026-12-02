@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "trussium-mcp-sandbox"
+version = "0.1.0"
+description = "Containerized coding and Playwright computer-use MCP server for Trussium."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = [
+    "fastapi>=0.115.0",
+    "pydantic>=2.10.0",
+    "uvicorn[standard]>=0.34.0",
+]
+
+[project.optional-dependencies]
+browser = ["playwright>=1.50.0"]
+
+[project.scripts]
+trussium-mcp-sandbox = "trussium_mcp_sandbox.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trussium_mcp_sandbox"]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.0",
+    "mypy>=1.17.0",
+    "pytest>=8.0",
+    "ruff>=0.12.5",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
