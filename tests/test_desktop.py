@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 from pathlib import Path
 from typing import Literal
 
 import pytest
+from PIL import Image
 
 from trussium_mcp_sandbox.desktop import (
     DesktopError,
@@ -94,3 +97,37 @@ def test_create_desktop_session_selects_backends() -> None:
     assert isinstance(create_desktop_session("windows"), WindowsDesktopSession)
     with pytest.raises(DesktopError, match="Unsupported desktop backend"):
         create_desktop_session("unknown-os")
+
+
+def test_screenshot_downscales_with_env_and_explicit_max_dim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    buf = io.BytesIO()
+    Image.new("RGB", (1600, 800), color="navy").save(buf, format="PNG")
+    large_png = buf.getvalue()
+
+    class LargePngRunner(RecordingRunner):
+        async def run(
+            self,
+            args: list[str],
+            *,
+            env: dict[str, str] | None = None,
+        ) -> tuple[int, bytes, bytes]:
+            self.calls.append((args, env))
+            Path(args[-1]).write_bytes(large_png)
+            return 0, b"", b""
+
+    session = MacOSDesktopSession(runner=LargePngRunner())
+
+    monkeypatch.setenv("SCREENSHOT_MAX_DIM", "800")
+    env_shot = asyncio.run(session.screenshot())
+    with Image.open(io.BytesIO(base64.b64decode(str(env_shot["data"])))) as img:
+        assert img.size == (800, 400)
+
+    explicit_shot = asyncio.run(session.screenshot(max_dim=400))
+    with Image.open(io.BytesIO(base64.b64decode(str(explicit_shot["data"])))) as img:
+        assert img.size == (400, 200)
+
+    monkeypatch.setenv("SCREENSHOT_MAX_DIM", "bad")
+    with pytest.raises(DesktopError, match="SCREENSHOT_MAX_DIM"):
+        asyncio.run(session.screenshot())

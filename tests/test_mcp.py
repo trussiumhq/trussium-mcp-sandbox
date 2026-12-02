@@ -13,7 +13,11 @@ from trussium_mcp_sandbox.app import create_app
 class FakeDesktopSession:
     """Offline fake desktop session for MCP contract tests."""
 
-    async def screenshot(self) -> dict[str, object]:
+    def __init__(self) -> None:
+        self.last_max_dim: int | None = None
+
+    async def screenshot(self, *, max_dim: int | None = None) -> dict[str, object]:
+        self.last_max_dim = max_dim
         return {"media_type": "image/png", "data": "ZGVza3RvcA==", "os": "macos"}
 
     async def click(
