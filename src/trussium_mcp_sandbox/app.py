@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
 from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
@@ -41,6 +42,27 @@ def create_app(
     @app.get("/health/live")
     async def health_live() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.websocket("/v1/browser/stream")
+    async def browser_stream(websocket: WebSocket) -> None:
+        if token:
+            header = websocket.headers.get("authorization", "")
+            bearer = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
+            query_token = websocket.query_params.get("token", "")
+            candidate = bearer or query_token
+            if not candidate or not hmac.compare_digest(candidate, token):
+                await websocket.close(code=1008)
+                return
+        await websocket.accept()
+        try:
+            stream_fn = getattr(browser_session, "stream_frames", None)
+            if callable(stream_fn):
+                async for frame in stream_fn():
+                    await websocket.send_json(frame)
+            else:
+                await websocket.send_json(await browser_session.screenshot())
+        except WebSocketDisconnect:
+            return
 
     app.include_router(
         create_mcp_router(

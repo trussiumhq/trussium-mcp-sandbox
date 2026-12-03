@@ -9,6 +9,7 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
   * `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
 * **Browser Computer Use (Playwright Chromium)**:
   * `browser_navigate`, `browser_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot` (returns base64 PNG)
+  * `WS /v1/browser/stream`: live CDP `Page.startScreencast` JPEG frame stream (bearer header or `?token=`).
 * **Native OS Desktop UI (`DesktopSession`)**:
   * `desktop_screenshot`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `app_list_windows`, `app_focus`
   * Select backend via `DESKTOP_BACKEND` (`macos`, `linux-x11`, `linux-wayland`, `linux-xvfb`, `windows`) or auto-detect from `sys.platform`.

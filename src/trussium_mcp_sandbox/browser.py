@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import importlib
+from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -109,6 +111,46 @@ class PlaywrightBrowserSession:
             "data": encoded,
             "url": str(page.url),
         }
+
+    async def stream_frames(self, *, quality: int = 65) -> AsyncIterator[dict[str, object]]:
+        """Yield live CDP screencast JPEG frames while the caller consumes them."""
+        page = await self._ensure_page()
+        cdp = await page.context.new_cdp_session(page)
+        frames: asyncio.Queue[dict[str, object]] = asyncio.Queue(maxsize=4)
+
+        def on_frame(params: dict[str, Any]) -> None:
+            session_id = params.get("sessionId")
+            data = params.get("data")
+            if session_id is not None:
+                asyncio.create_task(cdp.send("Page.screencastFrameAck", {"sessionId": session_id}))
+            if isinstance(data, str):
+                if frames.full():
+                    try:
+                        frames.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                frames.put_nowait(
+                    {
+                        "media_type": "image/jpeg",
+                        "data": data,
+                        "url": str(page.url),
+                    }
+                )
+
+        cdp.on("Page.screencastFrame", on_frame)
+        await cdp.send(
+            "Page.startScreencast",
+            {"format": "jpeg", "quality": quality, "maxWidth": 1280, "maxHeight": 800},
+        )
+        try:
+            yield await self.screenshot()
+            while True:
+                yield await frames.get()
+        finally:
+            try:
+                await cdp.send("Page.stopScreencast")
+            finally:
+                await cdp.detach()
 
     async def aclose(self) -> None:
         if self._browser is not None:

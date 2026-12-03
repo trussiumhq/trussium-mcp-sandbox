@@ -203,3 +203,18 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
             },
         )
         assert res.json()["result"]["structuredContent"] == expected
+
+
+def test_browser_stream_websocket_auth_and_frame(tmp_path: Path) -> None:
+    app = create_app(
+        workspace_root=tmp_path,
+        browser=FakeBrowserSession(),
+        desktop=FakeDesktopSession(),
+        auth_token="secret-token",
+    )
+    client = TestClient(app)
+
+    with client.websocket_connect("/v1/browser/stream?token=secret-token") as ws:
+        frame = ws.receive_json()
+        assert frame["media_type"] == "image/png"
+        assert frame["data"] == "aGVsbG8="
