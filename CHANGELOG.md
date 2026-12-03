@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.4.0 (2026-12-03)
+
+### Features
+
+- **browser**: Add max_dim and SCREENSHOT_MAX_DIM downscaling to browser_screenshot
+  ([#18](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/18),
+  [`f5f42c7`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/f5f42c71edbd2ac104ac25ff85c268a01cb92543))
+
+
 ## v0.3.0 (2026-12-03)
 
 ### Documentation
