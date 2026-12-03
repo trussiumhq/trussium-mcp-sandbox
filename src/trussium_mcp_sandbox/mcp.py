@@ -120,6 +120,23 @@ class AppFocusArgs(BaseModel):
     app_name: str = Field(min_length=1, max_length=256)
 
 
+class BrowserClickAtArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    x: int = Field(ge=0, le=10000)
+    y: int = Field(ge=0, le=10000)
+
+
+class BrowserTypeTextArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    text: str = Field(min_length=1, max_length=4000)
+    submit: bool = False
+
+
+class BrowserPressKeyArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    key: str = Field(min_length=1, max_length=64)
+
+
 def _ok(request_id: int | str | None, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": request_id, "result": result}
 
@@ -193,14 +210,39 @@ def create_mcp_router(
             "inputSchema": ClickArgs.model_json_schema(),
         },
         {
+            "name": "browser_click_at",
+            "description": "Click at (x, y) viewport coordinates in the browser.",
+            "inputSchema": BrowserClickAtArgs.model_json_schema(),
+        },
+        {
             "name": "browser_type",
             "description": "Type text into an input matching a selector.",
             "inputSchema": TypeArgs.model_json_schema(),
         },
         {
+            "name": "browser_type_text",
+            "description": "Type text into the currently focused element in the browser.",
+            "inputSchema": BrowserTypeTextArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_press_key",
+            "description": "Press a keyboard key (e.g. Enter, Backspace, Tab) in the browser.",
+            "inputSchema": BrowserPressKeyArgs.model_json_schema(),
+        },
+        {
             "name": "browser_scroll",
             "description": "Scroll the browser viewport.",
             "inputSchema": ScrollArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_back",
+            "description": "Navigate back in browser history.",
+            "inputSchema": EmptyArgs.model_json_schema(),
+        },
+        {
+            "name": "browser_forward",
+            "description": "Navigate forward in browser history.",
+            "inputSchema": EmptyArgs.model_json_schema(),
         },
         {
             "name": "browser_screenshot",
@@ -276,13 +318,33 @@ def create_mcp_router(
         parsed = ClickArgs.model_validate(args)
         return await browser.click(parsed.selector)
 
+    async def _call_click_at(args: dict[str, Any]) -> dict[str, object]:
+        parsed = BrowserClickAtArgs.model_validate(args)
+        return await browser.click_at(parsed.x, parsed.y)
+
     async def _call_type(args: dict[str, Any]) -> dict[str, object]:
         parsed = TypeArgs.model_validate(args)
         return await browser.type_text(parsed.selector, parsed.text)
 
+    async def _call_type_text(args: dict[str, Any]) -> dict[str, object]:
+        parsed = BrowserTypeTextArgs.model_validate(args)
+        return await browser.type_active(parsed.text, submit=parsed.submit)
+
+    async def _call_press_key(args: dict[str, Any]) -> dict[str, object]:
+        parsed = BrowserPressKeyArgs.model_validate(args)
+        return await browser.press_key(parsed.key)
+
     async def _call_scroll(args: dict[str, Any]) -> dict[str, object]:
         parsed = ScrollArgs.model_validate(args)
         return await browser.scroll(parsed.delta_x, parsed.delta_y)
+
+    async def _call_back(args: dict[str, Any]) -> dict[str, object]:
+        EmptyArgs.model_validate(args)
+        return await browser.go_back()
+
+    async def _call_forward(args: dict[str, Any]) -> dict[str, object]:
+        EmptyArgs.model_validate(args)
+        return await browser.go_forward()
 
     async def _call_screenshot(args: dict[str, Any]) -> dict[str, object]:
         parsed = ScreenshotArgs.model_validate(args)
@@ -329,8 +391,13 @@ def create_mcp_router(
         "run_command": _call_run_command,
         "browser_navigate": _call_navigate,
         "browser_click": _call_click,
+        "browser_click_at": _call_click_at,
         "browser_type": _call_type,
+        "browser_type_text": _call_type_text,
+        "browser_press_key": _call_press_key,
         "browser_scroll": _call_scroll,
+        "browser_back": _call_back,
+        "browser_forward": _call_forward,
         "browser_screenshot": _call_screenshot,
         "desktop_screenshot": _call_desktop_screenshot,
         "desktop_click": _call_desktop_click,
