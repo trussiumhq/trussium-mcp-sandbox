@@ -55,11 +55,26 @@ class FakeBrowserSession:
     async def click(self, selector: str) -> dict[str, object]:
         return {"clicked": selector, "url": "https://example.com"}
 
+    async def click_at(self, x: int, y: int) -> dict[str, object]:
+        return {"x": x, "y": y, "url": "https://example.com"}
+
     async def type_text(self, selector: str, text: str) -> dict[str, object]:
         return {"typed": selector, "length": len(text)}
 
+    async def type_active(self, text: str, *, submit: bool = False) -> dict[str, object]:
+        return {"length": len(text), "submitted": submit, "url": "https://example.com"}
+
+    async def press_key(self, key: str) -> dict[str, object]:
+        return {"key": key, "url": "https://example.com"}
+
     async def scroll(self, delta_x: int, delta_y: int) -> dict[str, object]:
         return {"delta_x": delta_x, "delta_y": delta_y}
+
+    async def go_back(self) -> dict[str, object]:
+        return {"url": "https://example.com/prev"}
+
+    async def go_forward(self) -> dict[str, object]:
+        return {"url": "https://example.com/next"}
 
     async def screenshot(self, *, full_page: bool = False) -> dict[str, object]:
         return {"media_type": "image/png", "data": "aGVsbG8=", "full_page": full_page}
@@ -159,3 +174,32 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
         "data": "aGVsbG8=",
         "full_page": True,
     }
+
+    for call_id, name, args, expected in [
+        (
+            5,
+            "browser_click_at",
+            {"x": 120, "y": 240},
+            {"x": 120, "y": 240, "url": "https://example.com"},
+        ),
+        (
+            6,
+            "browser_type_text",
+            {"text": "hello", "submit": True},
+            {"length": 5, "submitted": True, "url": "https://example.com"},
+        ),
+        (7, "browser_press_key", {"key": "Enter"}, {"key": "Enter", "url": "https://example.com"}),
+        (8, "browser_back", {}, {"url": "https://example.com/prev"}),
+        (9, "browser_forward", {}, {"url": "https://example.com/next"}),
+    ]:
+        res = client.post(
+            "/v1/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": call_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": args},
+            },
+        )
+        assert res.json()["result"]["structuredContent"] == expected
