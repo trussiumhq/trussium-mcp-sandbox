@@ -8,6 +8,8 @@ import importlib
 from collections.abc import AsyncIterator
 from typing import Any, Protocol, runtime_checkable
 
+from trussium_mcp_sandbox.desktop import _downscale_png_bytes, _resolve_max_dim
+
 
 class BrowserError(Exception):
     """Raised when a browser action cannot be executed safely."""
@@ -26,7 +28,9 @@ class BrowserSession(Protocol):
     async def scroll(self, delta_x: int, delta_y: int) -> dict[str, object]: ...
     async def go_back(self) -> dict[str, object]: ...
     async def go_forward(self) -> dict[str, object]: ...
-    async def screenshot(self, *, full_page: bool = False) -> dict[str, object]: ...
+    async def screenshot(
+        self, *, full_page: bool = False, max_dim: int | None = None
+    ) -> dict[str, object]: ...
     async def aclose(self) -> None: ...
 
 
@@ -102,9 +106,15 @@ class PlaywrightBrowserSession:
         await page.go_forward(wait_until="domcontentloaded", timeout=15_000)
         return {"url": str(page.url)}
 
-    async def screenshot(self, *, full_page: bool = False) -> dict[str, object]:
+    async def screenshot(
+        self, *, full_page: bool = False, max_dim: int | None = None
+    ) -> dict[str, object]:
         page = await self._ensure_page()
-        raw = await page.screenshot(type="png", full_page=full_page)
+        effective_max_dim = _resolve_max_dim(max_dim)
+        raw = _downscale_png_bytes(
+            await page.screenshot(type="png", full_page=full_page),
+            effective_max_dim,
+        )
         encoded = base64.b64encode(raw).decode("ascii")
         return {
             "media_type": "image/png",
