@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-03)
+
+### Documentation
+
+- **governance**: Add standard Trussium governance and security policies
+  ([#12](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/12),
+  [`16e8db2`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/16e8db2dbea40ae3c78978ba8048a23e59f01cca))
+
+### Features
+
+- **browser**: Add coordinate click, keyboard, and history navigation tools
+  ([#14](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/14),
+  [`ca0f85c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ca0f85cb9ec993cf39072a91ba0a75091fc4792f))
+
+
 ## v0.2.0 (2026-12-02)
 
 ### Features
