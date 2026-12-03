@@ -86,6 +86,7 @@ class ScrollArgs(BaseModel):
 class ScreenshotArgs(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     full_page: bool = False
+    max_dim: int | None = Field(default=None, ge=128, le=4096)
 
 
 class DesktopScreenshotArgs(BaseModel):
@@ -348,7 +349,7 @@ def create_mcp_router(
 
     async def _call_screenshot(args: dict[str, Any]) -> dict[str, object]:
         parsed = ScreenshotArgs.model_validate(args)
-        return await browser.screenshot(full_page=parsed.full_page)
+        return await browser.screenshot(full_page=parsed.full_page, max_dim=parsed.max_dim)
 
     async def _call_desktop_screenshot(args: dict[str, Any]) -> dict[str, object]:
         parsed = DesktopScreenshotArgs.model_validate(args)

@@ -76,8 +76,15 @@ class FakeBrowserSession:
     async def go_forward(self) -> dict[str, object]:
         return {"url": "https://example.com/next"}
 
-    async def screenshot(self, *, full_page: bool = False) -> dict[str, object]:
-        return {"media_type": "image/png", "data": "aGVsbG8=", "full_page": full_page}
+    async def screenshot(
+        self, *, full_page: bool = False, max_dim: int | None = None
+    ) -> dict[str, object]:
+        return {
+            "media_type": "image/png",
+            "data": "aGVsbG8=",
+            "full_page": full_page,
+            "max_dim": max_dim,
+        }
 
     async def aclose(self) -> None:
         return None
@@ -166,13 +173,17 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
-            "params": {"name": "browser_screenshot", "arguments": {"full_page": True}},
+            "params": {
+                "name": "browser_screenshot",
+                "arguments": {"full_page": True, "max_dim": 512},
+            },
         },
     )
     assert shot_res.json()["result"]["structuredContent"] == {
         "media_type": "image/png",
         "data": "aGVsbG8=",
         "full_page": True,
+        "max_dim": 512,
     }
 
     for call_id, name, args, expected in [

@@ -13,7 +13,7 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
 * **Native OS Desktop UI (`DesktopSession`)**:
   * `desktop_screenshot`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `app_list_windows`, `app_focus`
   * Select backend via `DESKTOP_BACKEND` (`macos`, `linux-x11`, `linux-wayland`, `linux-xvfb`, `windows`) or auto-detect from `sys.platform`.
-  * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) or pass `max_dim` to `desktop_screenshot` to proportionally downscale high-DPI/Retina PNGs for low-context local vision-language models.
+  * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) or pass `max_dim` to `desktop_screenshot` or `browser_screenshot` to proportionally downscale high-DPI/Retina PNGs for low-context local vision-language models.
   * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the terminal/Python process running the server, and keep host-native approval gates enabled.
 
 ## Local Run (Docker Compose)
