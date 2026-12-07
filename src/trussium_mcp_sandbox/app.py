@@ -26,6 +26,7 @@ def create_app(
 ) -> FastAPI:
     root = workspace_root or Path(os.environ.get("WORKSPACE_ROOT", "/workspace"))
     token = auth_token if auth_token is not None else os.environ.get("MCP_SANDBOX_TOKEN")
+    platform_auth = os.environ.get("CLOUD_RUN_IAM_AUTH", "false").lower() == "true"
     toolbox = WorkspaceToolbox(root)
     browser_session = browser or PlaywrightBrowserSession()
     desktop_session = desktop or create_desktop_session()
@@ -53,6 +54,9 @@ def create_app(
             if not candidate or not hmac.compare_digest(candidate, token):
                 await websocket.close(code=1008)
                 return
+        elif not platform_auth:
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         try:
             stream_fn = getattr(browser_session, "stream_frames", None)
@@ -70,6 +74,7 @@ def create_app(
             browser=browser_session,
             desktop=desktop_session,
             auth_token=token,
+            platform_auth=platform_auth,
         )
     )
     return app
