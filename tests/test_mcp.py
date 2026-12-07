@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 from typing import Literal
 
 from fastapi.testclient import TestClient
@@ -103,7 +104,7 @@ def test_mcp_requires_bearer_auth(tmp_path: Path) -> None:
     assert unauth.status_code == 401
 
 
-def test_mcp_allows_cloud_run_iam_mode(tmp_path: Path, monkeypatch) -> None:
+def test_mcp_allows_cloud_run_iam_mode(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.setenv("CLOUD_RUN_IAM_AUTH", "true")
     app = create_app(
         workspace_root=tmp_path,
