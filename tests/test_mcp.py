@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi.testclient import TestClient
 
@@ -101,6 +101,21 @@ def test_mcp_requires_bearer_auth(tmp_path: Path) -> None:
 
     unauth = client.post("/v1/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert unauth.status_code == 401
+
+
+def test_mcp_allows_cloud_run_iam_mode(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setenv("CLOUD_RUN_IAM_AUTH", "true")
+    app = create_app(
+        workspace_root=tmp_path,
+        browser=FakeBrowserSession(),
+        desktop=FakeDesktopSession(),
+        auth_token=None,
+    )
+    # Cloud Run IAM has already authenticated the request before the container.
+    response = TestClient(app).post(
+        "/v1/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    )
+    assert response.status_code == 200
 
 
 def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None:

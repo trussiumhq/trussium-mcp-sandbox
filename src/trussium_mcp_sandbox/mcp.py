@@ -155,9 +155,11 @@ def _err(
     )
 
 
-def _authorized(request: Request, expected_token: str | None) -> bool:
+def _authorized(request: Request, expected_token: str | None, platform_auth: bool = False) -> bool:
+    # In hosted mode Cloud Run IAM authenticates the caller before the request
+    # reaches the container.  Keep the static bearer token for local/dev mode.
     if not expected_token:
-        return False
+        return platform_auth
     auth_header = request.headers.get("authorization", "")
     if not auth_header.startswith("Bearer "):
         return False
@@ -171,6 +173,7 @@ def create_mcp_router(
     browser: BrowserSession,
     desktop: DesktopSession,
     auth_token: str | None,
+    platform_auth: bool = False,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -411,7 +414,7 @@ def create_mcp_router(
 
     @router.post("/v1/mcp")
     async def mcp_endpoint(request: Request) -> Any:
-        if not _authorized(request, auth_token):
+        if not _authorized(request, auth_token, platform_auth):
             return JSONResponse(status_code=401, content={"detail": "unauthorized"})
 
         raw = await request.body()
