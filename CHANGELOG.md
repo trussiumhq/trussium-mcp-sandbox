@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v0.5.0 (2026-12-07)
+
+### Code Style
+
+- Sort test imports
+  ([`27b8b71`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/27b8b71506b51088c1d843f559d0509e1f8aa47f))
+
+### Features
+
+- Support Cloud Run IAM authentication
+  ([`d0690c1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d0690c1cc75095d77b61e0d60d74eedf4294096d))
+
+### Testing
+
+- Type hosted auth fixture
+  ([`450a3c6`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/450a3c628b73ce3e7a3dd8ba03fc31a97a903431))
+
+
 ## v0.4.0 (2026-12-03)
 
 ### Features
