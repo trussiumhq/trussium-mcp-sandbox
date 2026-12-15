@@ -24,7 +24,8 @@ def create_app(
     desktop: DesktopSession | None = None,
     auth_token: str | None = None,
 ) -> FastAPI:
-    root = workspace_root or Path(os.environ.get("WORKSPACE_ROOT", "/workspace"))
+    default_root = Path("/workspace") if Path("/workspace").exists() else Path.cwd()
+    root = workspace_root or Path(os.environ.get("WORKSPACE_ROOT", str(default_root)))
     token = auth_token if auth_token is not None else os.environ.get("MCP_SANDBOX_TOKEN")
     platform_auth = os.environ.get("CLOUD_RUN_IAM_AUTH", "false").lower() == "true"
     toolbox = WorkspaceToolbox(root)
