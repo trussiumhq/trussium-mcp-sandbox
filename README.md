@@ -31,6 +31,15 @@ Apply [deploy/kubernetes.yaml](deploy/kubernetes.yaml) after creating the `truss
 
 See [docs/TRUSSIUM_INTEGRATION.md](docs/TRUSSIUM_INTEGRATION.md) for registering tools with `RemoteMCPTool` and gating side-effecting calls via `ToolPolicyAdapter`.
 
+## Agent Harness integration
+
+The [Trussium Agent Harness](https://github.com/trussiumhq/trussium-agent-harness)
+uses this server for approved filesystem, shell, browser, and other MCP tool
+calls. The two projects are installed and started separately. Start this
+Sandbox, then set the Harness MCP endpoint to
+`http://127.0.0.1:8080/v1/mcp` and provide the same `MCP_SANDBOX_TOKEN` in its
+Settings. Chat and model-only Harness workflows do not require the Sandbox.
+
 ## Development
 
 ```bash
