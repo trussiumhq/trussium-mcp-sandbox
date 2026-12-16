@@ -42,11 +42,24 @@ workflows do not require the Sandbox.
 For a single local Sandbox, set the Harness MCP endpoint to
 `http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
 For remote computer use, run one Sandbox per computer, give each node a unique
-ID, bearer token, and approved `WORKSPACE_ROOT`, and connect it manually from
-Harness **Settings → Fleet** over a private network or authenticated VPN. The
-Harness owns node registration, run targeting, and dispatch; the Sandbox
-enforces its own tool allowlist and workspace boundary. Nodes do not discover
-one another, and remote actions are never silently redirected to another node.
+ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`, and
+connect it manually from Harness **Settings → Fleet** over a private network or
+authenticated VPN. The Harness owns node registration, run targeting, and
+dispatch; the Sandbox enforces its own tool allowlist and workspace boundary.
+Nodes do not discover one another, and remote actions are never silently
+redirected to another node.
+
+Fleet approval is a **preview** feature. Configure a unique
+`SANDBOX_FLEET_APPROVAL_SECRET` (at least 32 random bytes) on each Sandbox node
+and enter the same value for that node in Harness **Settings → Fleet**. In
+fleet mode, mutating tools require a short-lived, single-use Hub-signed permit
+for the selected node and run, carrying the tool and arguments. The Sandbox
+validates the permit's signature, node, run ID (against the request's
+`X-Trussium-Run-ID` header), tool, arguments, expiry, and replay
+status. It still applies `SANDBOX_ALLOWED_TOOLS` and `WORKSPACE_ROOT` policy.
+Local mode remains compatible and does not require fleet permits. Pairing codes
+and broad subnet discovery are not supported; connect nodes manually over a
+private network.
 
 Fleet nodes start with restricted tools. Enable desktop capability explicitly
 with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
