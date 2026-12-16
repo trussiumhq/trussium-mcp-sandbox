@@ -15,19 +15,40 @@ files that node should expose:
 export SANDBOX_NODE_ID="worker-1"
 export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
+export SANDBOX_FLEET_APPROVAL_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_NODE_TAGS="linux"
 export SANDBOX_NODE_POLICY="ask-first"
 trussium-mcp-sandbox
 ```
 
-Keep the generated token in a secret manager or protected environment file. Do
-not reuse a token across nodes. Configure the node's private MCP URL and token
-in Harness **Settings → Fleet → Add a computer**, then test the connection.
+Keep the generated credentials in a secret manager or protected environment
+file. Do not reuse either credential across nodes. Configure the node's private
+MCP URL and bearer token in Harness **Settings → Fleet → Add a computer**, enter
+the same `SANDBOX_FLEET_APPROVAL_SECRET` for that node, then test the connection.
+Generate a different approval secret for every node; the example creates 48
+random bytes (above the 32-byte minimum). Treat both values as secrets: do not
+put them in source control, screenshots, or logs. The Harness and Sandbox must
+use the same approval secret for a node.
 Use a private network or authenticated VPN/tailnet; do not expose the Sandbox
 port directly to the public internet. Disconnecting a node in the Harness does
 not revoke its credential; rotate `SANDBOX_NODE_TOKEN` on the Sandbox and update
 the Harness registration to revoke/replace access.
+
+## Fleet approval preview
+
+Remote fleet **mutating tools** require a Hub-signed, short-lived, single-use
+permit for the selected node and run, carrying the tool and arguments. The
+Sandbox validates the signature, node, tool, arguments, expiry, and replay
+status, verifies the permit run ID against `X-Trussium-Run-ID`, and rejects a
+missing or mismatched permit. The node still enforces
+`SANDBOX_ALLOWED_TOOLS` and `WORKSPACE_ROOT`, so a permit does not grant access
+beyond its local policy. This approval flow is in preview. Local Harness mode
+remains compatible and does not require fleet permits.
+
+Nodes are connected manually. Pairing codes and broad subnet discovery are not
+supported. Use a private network or authenticated VPN and configure the same
+per-node approval secret in Harness Fleet Settings and the Sandbox process.
 
 ## Tool permissions
 

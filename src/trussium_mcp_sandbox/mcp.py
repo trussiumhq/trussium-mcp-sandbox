@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from trussium_mcp_sandbox.browser import BrowserError, BrowserSession
 from trussium_mcp_sandbox.desktop import DesktopError, DesktopSession
 from trussium_mcp_sandbox.workspace import WorkspaceError, WorkspaceToolbox
+from trussium_mcp_sandbox.approval import ApprovalVerifier
 
 _MAX_REQUEST_BYTES = 1_048_576
 
@@ -175,6 +176,8 @@ def create_mcp_router(
     auth_token: str | None,
     platform_auth: bool = False,
     allowed_tools: set[str] | None = None,
+    approval_verifier: ApprovalVerifier | None = None,
+    fleet_mode: bool = False,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -448,6 +451,26 @@ def create_mcp_router(
             return _err(rpc.id, -32602, "arguments must be an object")
         if allowed_tools is not None and tool_name not in allowed_tools:
             return _err(rpc.id, -32003, f"tool disabled by node policy: {tool_name}")
+
+        mutating_tools = {
+            "write_file", "edit_file", "run_command", "browser_navigate", "browser_click",
+            "browser_click_at", "browser_type", "browser_type_text", "browser_scroll",
+            "browser_back", "browser_forward", "browser_press_key", "desktop_click", "desktop_type",
+            "desktop_hotkey", "desktop_scroll", "app_focus",
+        }
+        if fleet_mode and tool_name in mutating_tools:
+            error = (
+                approval_verifier.verify(
+                    request.headers.get("x-trussium-approval"),
+                    tool_name,
+                    arguments,
+                    run_id=request.headers.get("x-trussium-run-id"),
+                )
+                if approval_verifier
+                else "fleet approval secret is not configured"
+            )
+            if error:
+                return _err(rpc.id, -32003, error)
 
         try:
             result = await handlers[tool_name](arguments)
