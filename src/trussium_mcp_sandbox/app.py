@@ -100,7 +100,11 @@ def create_app(
         allowed_tools.discard("run_command")
     approval_secret = os.environ.get("SANDBOX_FLEET_APPROVAL_SECRET")
     approval_verifier = (
-        ApprovalVerifier(approval_secret, os.environ.get("SANDBOX_NODE_ID", socket.gethostname()))
+        ApprovalVerifier(
+            approval_secret,
+            os.environ.get("SANDBOX_NODE_ID", socket.gethostname()),
+            state_path=os.environ.get("SANDBOX_APPROVAL_STATE_PATH"),
+        )
         if fleet_mode and approval_secret
         else None
     )

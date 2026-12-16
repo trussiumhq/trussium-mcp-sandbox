@@ -7,8 +7,10 @@ import hashlib
 import hmac
 import json
 import secrets
-import threading
+import sqlite3
 import time
+from contextlib import closing
+from pathlib import Path
 from typing import Any
 
 
@@ -21,14 +23,61 @@ def arguments_digest(arguments: dict[str, Any]) -> str:
 
 
 class ApprovalVerifier:
-    def __init__(self, secret: str, node_id: str, *, ttl_seconds: int = 60) -> None:
+    def __init__(
+        self,
+        secret: str,
+        node_id: str,
+        *,
+        ttl_seconds: int = 60,
+        state_path: Path | str | None = None,
+    ) -> None:
         if len(secret.encode()) < 32:
             raise ValueError("fleet approval secret must be at least 32 bytes")
         self.secret = secret.encode()
         self.node_id = node_id
         self.ttl_seconds = ttl_seconds
-        self._nonces: dict[str, int] = {}
-        self._lock = threading.Lock()
+        self.state_path = (
+            Path(state_path)
+            if state_path
+            else (
+                Path.home()
+                / ".local"
+                / "share"
+                / "trussium-mcp-sandbox"
+                / "approval-nonces.sqlite3"
+            )
+        )
+        self.state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._initialize_store()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.state_path, timeout=5, isolation_level=None)
+        connection.execute("PRAGMA busy_timeout = 5000")
+        return connection
+
+    def _initialize_store(self) -> None:
+        with closing(self._connect()) as connection:
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS used_approval_nonces ("
+                "nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)"
+            )
+        self.state_path.chmod(0o600)
+
+    def _consume_nonce(self, nonce: str, expires_at: int, now: int) -> bool:
+        """Atomically consume a nonce across processes and restarts."""
+        with closing(self._connect()) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("DELETE FROM used_approval_nonces WHERE expires_at <= ?", (now,))
+            try:
+                connection.execute(
+                    "INSERT INTO used_approval_nonces (nonce, expires_at) VALUES (?, ?)",
+                    (nonce, expires_at),
+                )
+            except sqlite3.IntegrityError:
+                connection.rollback()
+                return False
+            connection.commit()
+        return True
 
     def verify(
         self,
@@ -76,14 +125,15 @@ class ApprovalVerifier:
             nonce = payload["nonce"]
             if not isinstance(nonce, str) or not nonce or len(nonce) > 128:
                 return "invalid approval permit"
-            with self._lock:
-                self._nonces = {key: expiry for key, expiry in self._nonces.items() if expiry > now}
-                if nonce in self._nonces:
-                    return "approval permit already used"
-                self._nonces[nonce] = expires
+            if not self._consume_nonce(nonce, expires, now):
+                return "approval permit already used"
             return None
         except (ValueError, TypeError, KeyError, json.JSONDecodeError):
             return "invalid approval permit"
+        except sqlite3.Error:
+            # Storage failures must fail closed; never execute a mutation if
+            # single-use state could not be recorded durably.
+            return "approval permit state unavailable"
 
 
 def make_test_permit(
