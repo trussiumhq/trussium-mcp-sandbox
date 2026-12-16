@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## v0.7.0 (2026-12-16)
+
+### Bug Fixes
+
+- Narrow GPU probe errors ([#27](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/27),
+  [`5704ba3`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5704ba31a6a8bbc41f15e6fbab1115f95b6959eb))
+
+- Satisfy sandbox CI formatting and typing
+  ([#27](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/27),
+  [`5704ba3`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5704ba31a6a8bbc41f15e6fbab1115f95b6959eb))
+
+### Features
+
+- Enforce fleet node capabilities
+  ([#27](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/27),
+  [`5704ba3`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5704ba31a6a8bbc41f15e6fbab1115f95b6959eb))
+
+
 ## v0.6.0 (2026-12-16)
 
 ### Documentation
