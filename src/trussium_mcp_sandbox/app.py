@@ -15,10 +15,10 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 
+from trussium_mcp_sandbox.approval import ApprovalVerifier
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
 from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
 from trussium_mcp_sandbox.mcp import create_mcp_router
-from trussium_mcp_sandbox.approval import ApprovalVerifier
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
 
@@ -92,10 +92,18 @@ def create_app(
     else:
         allowed_tools = None
     fleet_mode = bool(os.environ.get("SANDBOX_NODE_ID"))
-    if fleet_mode and allowed_tools is not None and os.environ.get("SANDBOX_UNSAFE_HOST_SHELL", "false").lower() != "true":
+    if (
+        fleet_mode
+        and allowed_tools is not None
+        and os.environ.get("SANDBOX_UNSAFE_HOST_SHELL", "false").lower() != "true"
+    ):
         allowed_tools.discard("run_command")
     approval_secret = os.environ.get("SANDBOX_FLEET_APPROVAL_SECRET")
-    approval_verifier = ApprovalVerifier(approval_secret, os.environ.get("SANDBOX_NODE_ID", socket.gethostname())) if fleet_mode and approval_secret else None
+    approval_verifier = (
+        ApprovalVerifier(approval_secret, os.environ.get("SANDBOX_NODE_ID", socket.gethostname()))
+        if fleet_mode and approval_secret
+        else None
+    )
     request_counter = {"node_info": 0}
 
     def _detect_gpu() -> str | None:
