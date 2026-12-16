@@ -73,6 +73,32 @@ jobs:
           kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest --name chart-testing
           kubectl create namespace trussium-system
           kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
+          # kind has no default dynamic storage provisioner. Give the smoke
+          # test a node-local static volume for the approval replay ledger.
+          cat <<'YAML' | kubectl apply -f -
+          apiVersion: v1
+          kind: PersistentVolume
+          metadata:
+            name: trussium-mcp-sandbox-approval-state-ci
+          spec:
+            capacity:
+              storage: 1Gi
+            accessModes:
+              - ReadWriteOnce
+            persistentVolumeReclaimPolicy: Delete
+            storageClassName: ""
+            hostPath:
+              path: /var/local-path-provisioner/trussium-mcp-sandbox-approval-state
+              type: DirectoryOrCreate
+            nodeAffinity:
+              required:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/hostname
+                        operator: In
+                        values:
+                          - chart-testing-control-plane
+          YAML
           kubectl apply -f deploy/kubernetes.yaml
           kubectl -n trussium-system patch deployment/trussium-mcp-sandbox -p '{"spec":{"template":{"spec":{"containers":[{"name":"mcp-sandbox","imagePullPolicy":"IfNotPresent"}]}}}}'
           kubectl -n trussium-system rollout status deployment/trussium-mcp-sandbox --timeout=120s

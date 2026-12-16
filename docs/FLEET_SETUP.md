@@ -16,6 +16,7 @@ export SANDBOX_NODE_ID="worker-1"
 export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export SANDBOX_FLEET_APPROVAL_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export SANDBOX_APPROVAL_STATE_PATH="$HOME/.local/share/trussium-mcp-sandbox/approval-nonces.sqlite3"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_NODE_TAGS="linux"
 export SANDBOX_NODE_POLICY="ask-first"
@@ -29,7 +30,15 @@ the same `SANDBOX_FLEET_APPROVAL_SECRET` for that node, then test the connection
 Generate a different approval secret for every node; the example creates 48
 random bytes (above the 32-byte minimum). Treat both values as secrets: do not
 put them in source control, screenshots, or logs. The Harness and Sandbox must
-use the same approval secret for a node.
+use the same approval secret for a node. Consumed permit nonces are stored
+transactionally in SQLite so replay checks survive process restarts and are
+shared across workers using the same database. The service creates the parent
+directory with owner-only permissions and restricts the database file to its
+owner. Keep the database on durable storage; deleting or rolling it back can
+make an unexpired permit reusable. Kubernetes deployments should use the PVC
+from `deploy/kubernetes.yaml`; custom deployments must mount durable storage at
+`SANDBOX_APPROVAL_STATE_PATH` and restrict it to the Sandbox service account.
+The service fails closed if the ledger is unavailable.
 Use a private network or authenticated VPN/tailnet; do not expose the Sandbox
 port directly to the public internet. Disconnecting a node in the Harness does
 not revoke its credential; rotate `SANDBOX_NODE_TOKEN` on the Sandbox and update

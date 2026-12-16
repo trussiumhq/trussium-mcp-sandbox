@@ -61,6 +61,14 @@ Local mode remains compatible and does not require fleet permits. Pairing codes
 and broad subnet discovery are not supported; connect nodes manually over a
 private network.
 
+Consumed permit nonces are stored transactionally in SQLite at
+`SANDBOX_APPROVAL_STATE_PATH`. Keep this file on durable, node-local storage so
+replay protection survives process restarts. The service fails to initialize
+when this database cannot be created. Compose mounts a named volume for it;
+`deploy/kubernetes.yaml` provisions a PVC. Clusters without a default
+StorageClass must configure one before applying that manifest. Do not replace
+the database volume with ephemeral storage.
+
 Fleet nodes start with restricted tools. Enable desktop capability explicitly
 with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
 and accessibility permissions. Add write, shell, or desktop tools to
