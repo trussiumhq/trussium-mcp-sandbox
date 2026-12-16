@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-16)
+
+### Documentation
+
+- Link Agent Harness integration setup
+  ([#21](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/21),
+  [`2e443bd`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/2e443bd265f2d299f8768e3ebad4a42708b8c5b5))
+
+### Features
+
+- Add fleet node /node/info, /metrics, and token auth
+  ([#25](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/25),
+  [`126c0f7`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/126c0f7948118d2625cb7be3ea15a12d589db534))
+
+
 ## v0.5.0 (2026-12-07)
 
 ### Code Style
