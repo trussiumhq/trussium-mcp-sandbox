@@ -5,6 +5,10 @@ metadata:
   namespace: trussium-system
 spec:
   replicas: 1
+  # The approval nonce ledger is stored on a ReadWriteOnce claim. Recreate
+  # avoids a rolling update trying to mount that claim from two pods at once.
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: trussium-mcp-sandbox
@@ -31,6 +35,8 @@ spec:
                 secretKeyRef:
                   name: trussium-mcp-sandbox
                   key: token
+            - name: SANDBOX_APPROVAL_STATE_PATH
+              value: /var/lib/trussium-mcp-sandbox/approval-nonces.sqlite3
           livenessProbe:
             httpGet:
               path: /health/live
@@ -45,9 +51,26 @@ spec:
           volumeMounts:
             - name: workspace
               mountPath: /workspace
+            - name: approval-state
+              mountPath: /var/lib/trussium-mcp-sandbox
       volumes:
         - name: workspace
           emptyDir: {}
+        - name: approval-state
+          persistentVolumeClaim:
+            claimName: trussium-mcp-sandbox-approval-state
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trussium-mcp-sandbox-approval-state
+  namespace: trussium-system
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
 ---
 apiVersion: v1
 kind: Service

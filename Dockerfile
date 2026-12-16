@@ -17,8 +17,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
     && chmod -R a+rX /ms-playwright
 
 RUN useradd --create-home --uid 10001 sandbox \
-    && mkdir -p /workspace \
-    && chown -R sandbox:sandbox /workspace /app
+    && mkdir -p /workspace /var/lib/trussium-mcp-sandbox \
+    && chown -R sandbox:sandbox /workspace /app /var/lib/trussium-mcp-sandbox
 
 USER sandbox
 
