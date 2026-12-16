@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import hmac
 import os
+import platform
+import shutil
+import socket
+import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
 
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
 from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
@@ -44,6 +48,74 @@ def create_app(
     @app.get("/health/live")
     async def health_live() -> dict[str, str]:
         return {"status": "ok"}
+
+    node_token = os.environ.get("SANDBOX_NODE_TOKEN") or token
+    request_counter = {"node_info": 0}
+
+    def _detect_gpu() -> str | None:
+        if not shutil.which("nvidia-smi"):
+            return None
+        try:
+            out = subprocess.check_output(
+                ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                text=True,
+                timeout=2,
+            ).strip()
+            return out.splitlines()[0] if out else None
+        except Exception:
+            return None
+
+    @app.get("/node/info")
+    async def node_info(authorization: str | None = Header(default=None)) -> dict[str, object]:
+        if node_token:
+            bearer = (
+                authorization.removeprefix("Bearer ").strip()
+                if authorization and authorization.startswith("Bearer ")
+                else ""
+            )
+            if not bearer or not hmac.compare_digest(bearer, node_token):
+                raise HTTPException(status_code=401, detail="Unauthorized node token")
+        request_counter["node_info"] += 1
+        load_1m = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
+        disk = shutil.disk_usage(root)
+        raw_tags = os.environ.get("SANDBOX_NODE_TAGS", "")
+        tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+        return {
+            "node_id": os.environ.get("SANDBOX_NODE_ID") or socket.gethostname(),
+            "os": platform.system().lower(),
+            "arch": platform.machine(),
+            "cpu_count": os.cpu_count() or 1,
+            "load_1m": round(load_1m, 3),
+            "disk_free_bytes": disk.free,
+            "gpu_name": _detect_gpu(),
+            "tags": tags,
+            "policy": os.environ.get("SANDBOX_NODE_POLICY", "ask-first"),
+            "workspace_root": str(root),
+        }
+
+    @app.get("/metrics")
+    async def metrics() -> Response:
+        load_1m = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
+        disk = shutil.disk_usage(root)
+        node_id = os.environ.get("SANDBOX_NODE_ID") or socket.gethostname()
+        lines = [
+            "# HELP trussium_sandbox_up Sandbox node availability (1 = up).",
+            "# TYPE trussium_sandbox_up gauge",
+            f'trussium_sandbox_up{{node_id="{node_id}"}} 1',
+            "# HELP trussium_sandbox_cpu_count Logical CPU count.",
+            "# TYPE trussium_sandbox_cpu_count gauge",
+            f'trussium_sandbox_cpu_count{{node_id="{node_id}"}} {os.cpu_count() or 1}',
+            "# HELP trussium_sandbox_load_1m 1-minute system load average.",
+            "# TYPE trussium_sandbox_load_1m gauge",
+            f'trussium_sandbox_load_1m{{node_id="{node_id}"}} {load_1m:.4f}',
+            "# HELP trussium_sandbox_disk_free_bytes Free disk bytes in workspace root.",
+            "# TYPE trussium_sandbox_disk_free_bytes gauge",
+            f'trussium_sandbox_disk_free_bytes{{node_id="{node_id}"}} {disk.free}',
+            "# HELP trussium_sandbox_node_info_requests_total Total /node/info requests.",
+            "# TYPE trussium_sandbox_node_info_requests_total counter",
+            f'trussium_sandbox_node_info_requests_total{{node_id="{node_id}"}} {request_counter["node_info"]}',
+        ]
+        return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
     @app.websocket("/v1/browser/stream")
     async def browser_stream(websocket: WebSocket) -> None:
