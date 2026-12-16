@@ -89,7 +89,7 @@ def create_app(
                 timeout=2,
             ).strip()
             return out.splitlines()[0] if out else None
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return None
 
     @app.get("/node/info")
