@@ -34,11 +34,26 @@ See [docs/TRUSSIUM_INTEGRATION.md](docs/TRUSSIUM_INTEGRATION.md) for registering
 ## Agent Harness integration
 
 The [Trussium Agent Harness](https://github.com/trussiumhq/trussium-agent-harness)
-uses this server for approved filesystem, shell, browser, and other MCP tool
-calls. The two projects are installed and started separately. Start this
-Sandbox, then set the Harness MCP endpoint to
-`http://127.0.0.1:8080/v1/mcp` and provide the same `MCP_SANDBOX_TOKEN` in its
-Settings. Chat and model-only Harness workflows do not require the Sandbox.
+can use this server for approved filesystem, shell, browser, desktop, and other
+MCP tool calls. The projects are installed and started separately: the Harness
+does not install or launch a Sandbox node for you. Chat and model-only Harness
+workflows do not require the Sandbox.
+
+For a single local Sandbox, set the Harness MCP endpoint to
+`http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
+For remote computer use, run one Sandbox per computer, give each node a unique
+ID, bearer token, and approved `WORKSPACE_ROOT`, and connect it manually from
+Harness **Settings → Fleet** over a private network or authenticated VPN. The
+Harness owns node registration, run targeting, and dispatch; the Sandbox
+enforces its own tool allowlist and workspace boundary. Nodes do not discover
+one another, and remote actions are never silently redirected to another node.
+
+Fleet nodes start with restricted tools. Enable desktop capability explicitly
+with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
+and accessibility permissions. Add write, shell, or desktop tools to
+`SANDBOX_ALLOWED_TOOLS` only when needed. Do not expose the Sandbox port to the
+public internet. See the [fleet node setup guide](docs/FLEET_SETUP.md)
+for configuration and security details.
 
 ## Development
 
