@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.8.1 (2026-12-16)
+
+### Bug Fixes
+
+- Persist fleet approval nonce state
+  ([#35](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/35),
+  [`d797163`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d7971638a9c3bcb3a68e724333d3662953650c22))
+
+
 ## v0.8.0 (2026-12-16)
 
 ### Code Style
