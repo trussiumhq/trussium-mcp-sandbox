@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## v0.8.0 (2026-12-16)
+
+### Code Style
+
+- Satisfy sandbox CI checks ([#33](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/33),
+  [`27d7f0b`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/27d7f0b3d83f4377a247d1f1620dbd5ae824f45f))
+
+### Documentation
+
+- Clarify harness fleet node setup
+  ([#31](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/31),
+  [`0260f34`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/0260f3492ac66ddbb6190d03b40e7e355eda2665))
+
+### Features
+
+- Require approval permits for fleet sandbox actions
+  ([#33](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/33),
+  [`27d7f0b`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/27d7f0b3d83f4377a247d1f1620dbd5ae824f45f))
+
+
 ## v0.7.0 (2026-12-16)
 
 ### Bug Fixes
