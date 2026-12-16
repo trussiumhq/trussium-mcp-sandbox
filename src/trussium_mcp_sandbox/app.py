@@ -50,6 +50,46 @@ def create_app(
         return {"status": "ok"}
 
     node_token = os.environ.get("SANDBOX_NODE_TOKEN") or token
+    # The same per-node credential protects both discovery/health and MCP
+    # operations, avoiding a green health check with unusable tool auth.
+    token = node_token
+    # If configured, this is an explicit node-side capability boundary. An
+    # unset value keeps the historical local sandbox tool set unchanged.
+    configured_tools = {
+        name.strip()
+        for name in os.environ.get("SANDBOX_ALLOWED_TOOLS", "").split(",")
+        if name.strip()
+    }
+    if configured_tools:
+        allowed_tools: set[str] | None = configured_tools
+    elif os.environ.get("SANDBOX_NODE_ID"):
+        # Fleet nodes begin in a constrained mode. File writes, shell access,
+        # and desktop control require an explicit operator allowlist.
+        allowed_tools = {
+            "read_file",
+            "search_files",
+            "browser_navigate",
+            "browser_click",
+            "browser_click_at",
+            "browser_type",
+            "browser_type_text",
+            "browser_scroll",
+            "browser_back",
+            "browser_forward",
+            "browser_screenshot",
+        }
+        if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true":
+            allowed_tools.update(
+                {
+                    "desktop_screenshot",
+                    "desktop_click",
+                    "desktop_type",
+                    "desktop_hotkey",
+                    "desktop_scroll",
+                }
+            )
+    else:
+        allowed_tools = None
     request_counter = {"node_info": 0}
 
     def _detect_gpu() -> str | None:
@@ -62,7 +102,7 @@ def create_app(
                 timeout=2,
             ).strip()
             return out.splitlines()[0] if out else None
-        except Exception:
+        except (OSError, subprocess.SubprocessError):
             return None
 
     @app.get("/node/info")
@@ -90,7 +130,16 @@ def create_app(
             "gpu_name": _detect_gpu(),
             "tags": tags,
             "policy": os.environ.get("SANDBOX_NODE_POLICY", "ask-first"),
-            "workspace_root": str(root),
+            "capabilities": [
+                "files",
+                "browser",
+                *(
+                    ["desktop"]
+                    if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
+                    else []
+                ),
+            ],
+            "allowed_tools": sorted(allowed_tools) if allowed_tools is not None else ["all"],
         }
 
     @app.get("/metrics")
@@ -98,22 +147,25 @@ def create_app(
         load_1m = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0.0
         disk = shutil.disk_usage(root)
         node_id = os.environ.get("SANDBOX_NODE_ID") or socket.gethostname()
+        # Prometheus text labels must escape backslashes, quotes, and newlines;
+        # the node id is deployment configuration and can still contain them.
+        node_label = node_id.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
         lines = [
             "# HELP trussium_sandbox_up Sandbox node availability (1 = up).",
             "# TYPE trussium_sandbox_up gauge",
-            f'trussium_sandbox_up{{node_id="{node_id}"}} 1',
+            f'trussium_sandbox_up{{node_id="{node_label}"}} 1',
             "# HELP trussium_sandbox_cpu_count Logical CPU count.",
             "# TYPE trussium_sandbox_cpu_count gauge",
-            f'trussium_sandbox_cpu_count{{node_id="{node_id}"}} {os.cpu_count() or 1}',
+            f'trussium_sandbox_cpu_count{{node_id="{node_label}"}} {os.cpu_count() or 1}',
             "# HELP trussium_sandbox_load_1m 1-minute system load average.",
             "# TYPE trussium_sandbox_load_1m gauge",
-            f'trussium_sandbox_load_1m{{node_id="{node_id}"}} {load_1m:.4f}',
+            f'trussium_sandbox_load_1m{{node_id="{node_label}"}} {load_1m:.4f}',
             "# HELP trussium_sandbox_disk_free_bytes Free disk bytes in workspace root.",
             "# TYPE trussium_sandbox_disk_free_bytes gauge",
-            f'trussium_sandbox_disk_free_bytes{{node_id="{node_id}"}} {disk.free}',
+            f'trussium_sandbox_disk_free_bytes{{node_id="{node_label}"}} {disk.free}',
             "# HELP trussium_sandbox_node_info_requests_total Total /node/info requests.",
             "# TYPE trussium_sandbox_node_info_requests_total counter",
-            f'trussium_sandbox_node_info_requests_total{{node_id="{node_id}"}} {request_counter["node_info"]}',
+            f'trussium_sandbox_node_info_requests_total{{node_id="{node_label}"}} {request_counter["node_info"]}',
         ]
         return Response(content="\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
@@ -148,6 +200,7 @@ def create_app(
             desktop=desktop_session,
             auth_token=token,
             platform_auth=platform_auth,
+            allowed_tools=allowed_tools,
         )
     )
     return app

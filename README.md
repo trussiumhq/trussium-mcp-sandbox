@@ -48,3 +48,25 @@ uv run ruff check src tests
 uv run mypy src tests
 uv run pytest
 ```
+# Fleet node setup
+
+To connect this sandbox to a Trussium Agent Harness hub, assign it a stable
+`SANDBOX_NODE_ID` and a per-node bearer token. Configure the same token as both
+`MCP_SANDBOX_TOKEN` and `SANDBOX_NODE_TOKEN`, and scope file access with
+`WORKSPACE_ROOT`:
+
+```bash
+export SANDBOX_NODE_ID="gpu-worker-1"
+export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
+export WORKSPACE_ROOT="/path/to/approved/workspace"
+export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
+trussium-mcp-sandbox
+```
+
+Fleet nodes with `SANDBOX_NODE_ID` set use a restricted tool set unless
+`SANDBOX_ALLOWED_TOOLS` explicitly grants more. Configure write, edit, shell,
+or desktop tools only when intended. The hub checks the bearer token for both
+node health and MCP calls; removing the node from the hub is not a substitute
+for rotating the token on this sandbox. Keep the service on a private network or
+authenticated VPN and protect `/metrics` with network policy when exposed.
