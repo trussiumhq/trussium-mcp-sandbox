@@ -37,3 +37,74 @@ def test_node_info_requires_token_when_configured(tmp_path: Path, monkeypatch) -
     assert client.get("/node/info").status_code == 401
     assert client.get("/node/info", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert client.get("/node/info", headers={"Authorization": "Bearer secret-node-token"}).status_code == 200
+
+
+def test_node_info_exposes_capabilities_without_workspace_path(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
+    monkeypatch.setenv("SANDBOX_DESKTOP_ENABLED", "true")
+    app = create_app(workspace_root=tmp_path)
+    client = TestClient(app)
+
+    response = client.get("/node/info", headers={"Authorization": "Bearer secret-node-token"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["capabilities"] == ["files", "browser", "desktop"]
+    assert "workspace_root" not in data
+
+
+def test_node_tool_allowlist_is_enforced_and_reported(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("MCP_SANDBOX_TOKEN", "secret-node-token")
+    monkeypatch.setenv("SANDBOX_ALLOWED_TOOLS", "read_file,browser_screenshot")
+    app = create_app(workspace_root=tmp_path)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer secret-node-token"}
+
+    listed = client.post("/v1/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {},
+    })
+    assert {tool["name"] for tool in listed.json()["result"]["tools"]} == {"read_file", "browser_screenshot"}
+
+    denied = client.post("/v1/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {"name": "run_command", "arguments": {"command": "echo unsafe"}},
+    })
+    assert denied.json()["error"]["code"] == -32003
+
+
+def test_named_fleet_node_starts_with_restricted_tool_set(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_ID", "remote-workstation")
+    monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
+    monkeypatch.delenv("SANDBOX_ALLOWED_TOOLS", raising=False)
+    app = create_app(workspace_root=tmp_path)
+    client = TestClient(app)
+    headers = {"Authorization": "Bearer node-secret"}
+
+    info = client.get("/node/info", headers=headers).json()
+    assert "read_file" in info["allowed_tools"]
+    assert "run_command" not in info["allowed_tools"]
+    denied = client.post("/v1/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "run_command", "arguments": {"command": "echo no"}},
+    })
+    assert denied.json()["error"]["code"] == -32003
+
+
+def test_desktop_tools_require_explicit_desktop_enablement(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_ID", "remote-workstation")
+    monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
+    monkeypatch.setenv("SANDBOX_DESKTOP_ENABLED", "true")
+    monkeypatch.delenv("SANDBOX_ALLOWED_TOOLS", raising=False)
+    client = TestClient(create_app(workspace_root=tmp_path))
+    response = client.get("/node/info", headers={"Authorization": "Bearer node-secret"})
+    assert "desktop" in response.json()["capabilities"]
+    assert "desktop_click" in response.json()["allowed_tools"]
+
+
+def test_metrics_escapes_node_id_label(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_ID", 'worker"\\one\nnext')
+    client = TestClient(create_app(workspace_root=tmp_path))
+
+    response = client.get("/metrics")
+
+    assert response.status_code == 200
+    assert 'node_id="worker\\"\\\\one\\nnext"' in response.text

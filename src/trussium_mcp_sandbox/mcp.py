@@ -174,6 +174,7 @@ def create_mcp_router(
     desktop: DesktopSession,
     auth_token: str | None,
     platform_auth: bool = False,
+    allowed_tools: set[str] | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -430,7 +431,12 @@ def create_mcp_router(
         if rpc.method == "ping":
             return _ok(rpc.id, {})
         if rpc.method == "tools/list":
-            return _ok(rpc.id, {"tools": tool_specs})
+            visible_tools = (
+                tool_specs
+                if allowed_tools is None
+                else [tool for tool in tool_specs if tool["name"] in allowed_tools]
+            )
+            return _ok(rpc.id, {"tools": visible_tools})
         if rpc.method != "tools/call":
             return _err(rpc.id, -32601, f"method not found: {rpc.method}")
 
@@ -440,6 +446,8 @@ def create_mcp_router(
             return _err(rpc.id, -32602, f"unknown tool: {tool_name}")
         if not isinstance(arguments, dict):
             return _err(rpc.id, -32602, "arguments must be an object")
+        if allowed_tools is not None and tool_name not in allowed_tools:
+            return _err(rpc.id, -32003, f"tool disabled by node policy: {tool_name}")
 
         try:
             result = await handlers[tool_name](arguments)
