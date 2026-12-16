@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal
 
+import pytest
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 from trussium_mcp_sandbox.app import create_app
 
@@ -240,7 +242,15 @@ def test_browser_stream_websocket_auth_and_frame(tmp_path: Path) -> None:
     )
     client = TestClient(app)
 
-    with client.websocket_connect("/v1/browser/stream?token=secret-token") as ws:
+    with client.websocket_connect(
+        "/v1/browser/stream", headers={"Authorization": "Bearer secret-token"}
+    ) as ws:
         frame = ws.receive_json()
         assert frame["media_type"] == "image/png"
         assert frame["data"] == "aGVsbG8="
+
+    with (
+        pytest.raises(WebSocketDisconnect),
+        client.websocket_connect("/v1/browser/stream?token=secret-token"),
+    ):
+        pass

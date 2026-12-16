@@ -174,9 +174,7 @@ def create_app(
         if token:
             header = websocket.headers.get("authorization", "")
             bearer = header.removeprefix("Bearer ").strip() if header.startswith("Bearer ") else ""
-            query_token = websocket.query_params.get("token", "")
-            candidate = bearer or query_token
-            if not candidate or not hmac.compare_digest(candidate, token):
+            if not bearer or not hmac.compare_digest(bearer, token):
                 await websocket.close(code=1008)
                 return
         elif not platform_auth:
