@@ -66,15 +66,28 @@ def create_app(
         # Fleet nodes begin in a constrained mode. File writes, shell access,
         # and desktop control require an explicit operator allowlist.
         allowed_tools = {
-            "read_file", "search_files", "browser_navigate", "browser_click",
-            "browser_click_at", "browser_type", "browser_type_text", "browser_scroll",
-            "browser_back", "browser_forward", "browser_screenshot",
+            "read_file",
+            "search_files",
+            "browser_navigate",
+            "browser_click",
+            "browser_click_at",
+            "browser_type",
+            "browser_type_text",
+            "browser_scroll",
+            "browser_back",
+            "browser_forward",
+            "browser_screenshot",
         }
         if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true":
-            allowed_tools.update({
-                "desktop_screenshot", "desktop_click", "desktop_type",
-                "desktop_hotkey", "desktop_scroll",
-            })
+            allowed_tools.update(
+                {
+                    "desktop_screenshot",
+                    "desktop_click",
+                    "desktop_type",
+                    "desktop_hotkey",
+                    "desktop_scroll",
+                }
+            )
     else:
         allowed_tools = None
     request_counter = {"node_info": 0}
@@ -120,7 +133,11 @@ def create_app(
             "capabilities": [
                 "files",
                 "browser",
-                *(["desktop"] if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true" else []),
+                *(
+                    ["desktop"]
+                    if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
+                    else []
+                ),
             ],
             "allowed_tools": sorted(allowed_tools) if allowed_tools is not None else ["all"],
         }
