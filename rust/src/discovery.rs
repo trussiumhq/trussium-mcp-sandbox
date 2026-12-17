@@ -374,7 +374,10 @@ fn resolve_addresses(interface: Option<Ipv4Addr>) -> Result<Vec<Ipv4Addr>, Strin
     let addresses = interfaces
         .into_iter()
         .filter_map(|interface| match interface.addr {
-            IfAddr::V4(address) => Some(address.ip),
+            IfAddr::V4(address) => Some((
+                interface.oper_status == if_addrs::IfOperStatus::Up && !interface.is_p2p,
+                address.ip,
+            )),
             IfAddr::V6(_) => None,
         });
     Ok(select_lan_addresses(interface, addresses))
@@ -382,10 +385,11 @@ fn resolve_addresses(interface: Option<Ipv4Addr>) -> Result<Vec<Ipv4Addr>, Strin
 
 fn select_lan_addresses(
     interface: Option<Ipv4Addr>,
-    addresses: impl IntoIterator<Item = Ipv4Addr>,
+    addresses: impl IntoIterator<Item = (bool, Ipv4Addr)>,
 ) -> Vec<Ipv4Addr> {
     let mut selected: Vec<_> = addresses
         .into_iter()
+        .filter_map(|(is_usable, address)| is_usable.then_some(address))
         .filter(|address| is_private_lan(*address))
         .filter(|address| interface.is_none_or(|wanted| *address == wanted))
         .collect();
@@ -595,11 +599,12 @@ mod tests {
             select_lan_addresses(
                 None,
                 [
-                    Ipv4Addr::LOCALHOST,
-                    Ipv4Addr::new(192, 168, 2, 108),
-                    Ipv4Addr::new(10, 1, 2, 3),
-                    Ipv4Addr::new(8, 8, 8, 8),
-                    Ipv4Addr::new(192, 168, 2, 108),
+                    (true, Ipv4Addr::LOCALHOST),
+                    (true, Ipv4Addr::new(192, 168, 2, 108)),
+                    (true, Ipv4Addr::new(10, 1, 2, 3)),
+                    (true, Ipv4Addr::new(8, 8, 8, 8)),
+                    (true, Ipv4Addr::new(192, 168, 2, 108)),
+                    (false, Ipv4Addr::new(192, 168, 2, 109)),
                 ]
             ),
             [Ipv4Addr::new(10, 1, 2, 3), Ipv4Addr::new(192, 168, 2, 108)]
@@ -608,8 +613,8 @@ mod tests {
             select_lan_addresses(
                 Some(Ipv4Addr::new(192, 168, 2, 108)),
                 [
-                    Ipv4Addr::new(192, 168, 2, 108),
-                    Ipv4Addr::new(192, 168, 2, 109)
+                    (true, Ipv4Addr::new(192, 168, 2, 108)),
+                    (true, Ipv4Addr::new(192, 168, 2, 109))
                 ]
             ),
             [Ipv4Addr::new(192, 168, 2, 108)]
@@ -617,7 +622,7 @@ mod tests {
         assert!(
             select_lan_addresses(
                 Some(Ipv4Addr::new(192, 168, 2, 200)),
-                [Ipv4Addr::new(192, 168, 2, 108)]
+                [(true, Ipv4Addr::new(192, 168, 2, 108))]
             )
             .is_empty()
         );
