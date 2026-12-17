@@ -52,9 +52,7 @@ def _configure_node(monkeypatch: Any, node_id: str = "studio-mac") -> None:
 
 
 def _adapter(*addresses: str) -> Any:
-    return SimpleNamespace(
-        ips=[SimpleNamespace(is_IPv4=True, ip=address) for address in addresses]
-    )
+    return SimpleNamespace(ips=[SimpleNamespace(is_IPv4=True, ip=address) for address in addresses])
 
 
 def test_advertisement_is_opt_in_and_never_contains_secrets(monkeypatch: Any) -> None:
@@ -214,6 +212,7 @@ def test_advertisement_uses_enumerated_interfaces_without_dns(monkeypatch: Any) 
             _adapter("192.168.1.42"),
         ],
     )
+
     def fail_dns(*_args: Any, **_kwargs: Any) -> None:
         raise OSError("DNS unavailable")
 
