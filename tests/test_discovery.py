@@ -239,6 +239,7 @@ def test_advertiser_lifecycle_runs_outside_asyncio_event_loop(
     monkeypatch: Any, tmp_path: Any
 ) -> None:
     """Synchronous Zeroconf operations must not block FastAPI's lifespan loop."""
+
     class ThreadCheckingAdvertiser:
         def __init__(self) -> None:
             self.calls: list[str] = []
@@ -266,9 +267,7 @@ def test_advertiser_lifecycle_runs_outside_asyncio_event_loop(
     advertiser = ThreadCheckingAdvertiser()
     monkeypatch.setenv("SANDBOX_MDNS_ENABLED", "true")
     monkeypatch.setenv("PORT", "18080")
-    monkeypatch.setattr(
-        app_module, "_DISCOVERY_REFRESH_INTERVAL_SECONDS", 0.01
-    )
+    monkeypatch.setattr(app_module, "_DISCOVERY_REFRESH_INTERVAL_SECONDS", 0.01)
     monkeypatch.setattr(app_module, "configured_advertiser", lambda **_kwargs: advertiser)
 
     with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
