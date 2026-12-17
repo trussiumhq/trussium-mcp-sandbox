@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import socket
+import threading
 from typing import Any, ClassVar
 
 import pytest
@@ -261,3 +263,43 @@ def test_multicast_start_failure_does_not_take_down_sandbox(
     monkeypatch.setattr(app_module, "configured_advertiser", lambda **_kwargs: BrokenAdvertiser())
     with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
         assert client.get("/health/live").json() == {"status": "ok"}
+
+
+def test_zeroconf_lifecycle_runs_outside_asyncio_loop(monkeypatch: Any, tmp_path: Any) -> None:
+    calls: list[str] = []
+    refreshed = threading.Event()
+
+    def record_thread(method: str) -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            calls.append(method)
+        else:
+            calls.append(f"{method}-on-event-loop")
+
+    class ThreadCheckedAdvertiser:
+        def start(self) -> None:
+            record_thread("start")
+
+        def refresh(self) -> bool:
+            record_thread("refresh")
+            refreshed.set()
+            return False
+
+        def close(self) -> None:
+            record_thread("close")
+
+    monkeypatch.setattr(
+        app_module, "configured_advertiser", lambda **_kwargs: ThreadCheckedAdvertiser()
+    )
+    monkeypatch.setattr(app_module, "DISCOVERY_REFRESH_SECONDS", 0.01)
+    monkeypatch.setenv("SANDBOX_MDNS_ENABLED", "true")
+
+    with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
+        assert client.get("/health/live").json() == {"status": "ok"}
+        assert refreshed.wait(timeout=2), "periodic discovery refresh did not run"
+
+    assert "start" in calls
+    assert "refresh" in calls
+    assert "close" in calls
+    assert not any(call.endswith("-on-event-loop") for call in calls)
