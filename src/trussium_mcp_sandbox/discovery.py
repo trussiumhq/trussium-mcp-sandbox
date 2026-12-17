@@ -58,7 +58,12 @@ def _enabled() -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _hostname() -> str:
+def configured_discovery_hostname() -> str:
+    """Return the canonical ``.local`` hostname used by all node interfaces.
+
+    ``SANDBOX_MDNS_HOSTNAME`` is preferred.  The older
+    ``SANDBOX_DISCOVERY_HOSTNAME`` remains a fallback for existing installs.
+    """
     value = (
         os.environ.get(
             "SANDBOX_MDNS_HOSTNAME",
@@ -84,7 +89,7 @@ class SandboxDiscoveryAdvertisement:
 
     def __init__(self, *, port: int, capabilities: list[str]) -> None:
         self.node_id = os.environ.get("SANDBOX_NODE_ID", "").strip()
-        self.host = _hostname()
+        self.host = configured_discovery_hostname()
         self.port = int(port)
         self.capabilities = sorted(set(capabilities) & _ALLOWED_CAPABILITIES)
         self.interface = os.environ.get("SANDBOX_DISCOVERY_INTERFACE", "").strip()

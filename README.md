@@ -127,8 +127,10 @@ or allowlists. Discovery does not authenticate or authorize a node: the Harness
 must explicitly connect and authenticate `/node/info` and MCP requests using
 the node credential.
 
-`SANDBOX_MDNS_HOSTNAME` selects the advertised hostname (default: system
-hostname); `SANDBOX_DISCOVERY_HOSTNAME` is retained as an alias. Set
+`SANDBOX_MDNS_HOSTNAME` selects the hostname used by both the advertisement and
+authenticated node identity (default: system hostname). The legacy
+`SANDBOX_DISCOVERY_HOSTNAME` remains a fallback when the new variable is unset.
+Set
 `SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP on multi-homed hosts; do not
 use an interface name. Addresses are refreshed every 30 seconds without
 changing the node ID. The HTTPS scheme is advertised only when both

@@ -67,8 +67,11 @@ select a discovered node, then checks `/node/info` using that node's bearer
 token and verifies the authenticated node ID and hostname before saving it.
 Discovery never selects a run target or grants tool permissions.
 
-Use `SANDBOX_MDNS_HOSTNAME` to choose the host label advertised and returned by
-authenticated `/node/info`; otherwise the system hostname is used. Configure
+Use `SANDBOX_MDNS_HOSTNAME` to choose the canonical host label advertised and
+returned by authenticated `/node/info`; it takes precedence over the legacy
+`SANDBOX_DISCOVERY_HOSTNAME` setting. If neither is set, the system hostname is
+used. Both mDNS advertising and authenticated identity use the same hostname
+normalization. Configure
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` to make the actual Sandbox
 listener serve HTTPS; mDNS reflects this listener configuration automatically.
 The certificate must be trusted by the Harness and match the advertised
