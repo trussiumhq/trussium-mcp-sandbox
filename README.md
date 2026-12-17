@@ -96,10 +96,15 @@ uv run pytest
 
 An incremental Rust implementation is being developed in [`rust/`](rust/). It
 currently covers the health, node metadata, Prometheus metrics, JSON-RPC
-`ping`/`tools/list`/`tools/call`, and workspace file/shell tools. It is **not
-yet feature-equivalent** with the Python service: browser automation, the
-browser WebSocket stream, and native desktop control are not implemented in
-Rust. Opt-in IPv4 mDNS/DNS-SD node advertising is implemented, but
+`ping`/`tools/list`/`tools/call`, and workspace file/shell tools. Its optional
+`browser` feature uses `chromiumoxide` over CDP and requires an installed
+Chrome/Chromium executable; set `SANDBOX_CHROME_PATH` if it is not found
+automatically. Browser tools and the authenticated screenshot WebSocket are
+advertised only when the browser starts. This preview is **not yet
+feature-equivalent** with the Python service: native desktop control is not
+implemented in Rust, and the Rust screenshot stream polls PNG frames rather
+than using Playwright's screencast stream. Python remains the supported release
+implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node advertising is implemented, but
 cross-platform and network interoperability still need validation. Discovery
 remains non-authoritative: Harness verifies a selected node using its bearer
 token, and manual endpoint entry remains available when multicast is blocked.
@@ -120,6 +125,9 @@ Harness integration suite passes against Rust.
 cargo test --manifest-path rust/Cargo.toml
 cargo run --manifest-path rust/Cargo.toml
 ```
+
+To opt into the Rust browser backend, install Chromium and run
+`SANDBOX_CHROME_PATH=/path/to/chrome cargo run --manifest-path rust/Cargo.toml --features browser`.
 
 See [Rust migration status and validation](docs/RUST_MIGRATION.md) for current
 coverage and the parity gate.

@@ -35,6 +35,8 @@ use tokio::{
     time::{Duration, interval, timeout},
 };
 
+#[cfg(feature = "browser")]
+mod browser;
 mod discovery;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
@@ -58,6 +60,10 @@ struct AppState {
     allowed_tools: Option<BTreeSet<String>>,
     fleet_mode: bool,
     node_info_requests: Arc<AtomicU64>,
+    #[cfg(feature = "browser")]
+    browser: Arc<browser::BrowserSession>,
+    #[cfg(feature = "browser")]
+    browser_available: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -109,6 +115,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         initialize_approval_store(&approval_state_path)?;
     }
+    #[cfg(feature = "browser")]
+    let browser_session = Arc::new(browser::BrowserSession::default());
+    #[cfg(feature = "browser")]
+    let browser_available = match browser_session.initialize().await {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("browser capability unavailable ({error}); continuing without browser tools");
+            false
+        }
+    };
     let state = AppState {
         root_path: root,
         workspace: Arc::new(workspace),
@@ -120,29 +136,44 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         allowed_tools,
         fleet_mode,
         node_info_requests: Arc::new(AtomicU64::new(0)),
+        #[cfg(feature = "browser")]
+        browser: browser_session,
+        #[cfg(feature = "browser")]
+        browser_available,
     };
+    #[cfg(feature = "browser")]
+    let browser_session = state.browser.clone();
     let app = router(state);
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     let port_number = port.parse::<u16>()?;
-    let mut advertiser = match discovery::LanAdvertiser::from_env(port_number, &["mcp", "files"]) {
-        Ok(Some(mut advertiser)) => {
-            if let Err(error) = advertiser.start() {
-                eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
-            }
-            // Keep the configured advertiser alive so the periodic refresh
-            // can retry registration after multicast or address recovery.
-            Some(advertiser)
-        }
-        Ok(None) => None,
-        Err(error) => {
-            eprintln!(
-                "LAN discovery configuration invalid ({error}); continuing without discovery"
-            );
-            None
-        }
+    #[cfg(feature = "browser")]
+    let discovery_capabilities: &[&str] = if browser_available {
+        &["mcp", "files", "browser"]
+    } else {
+        &["mcp", "files"]
     };
+    #[cfg(not(feature = "browser"))]
+    let discovery_capabilities: &[&str] = &["mcp", "files"];
+    let mut advertiser =
+        match discovery::LanAdvertiser::from_env(port_number, discovery_capabilities) {
+            Ok(Some(mut advertiser)) => {
+                if let Err(error) = advertiser.start() {
+                    eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
+                }
+                // Keep the configured advertiser alive so the periodic refresh
+                // can retry registration after multicast or address recovery.
+                Some(advertiser)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!(
+                    "LAN discovery configuration invalid ({error}); continuing without discovery"
+                );
+                None
+            }
+        };
 
     let (shutdown_discovery, mut discovery_shutdown) = tokio::sync::oneshot::channel();
     let discovery_task = advertiser.take().map(|mut advertiser| {
@@ -173,17 +204,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(task) = discovery_task {
         let _ = task.await;
     }
+    #[cfg(feature = "browser")]
+    browser_session.close().await;
     serve_result?;
     Ok(())
 }
 
 fn router(state: AppState) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/health/live", get(health_live))
         .route("/node/info", get(node_info))
         .route("/metrics", get(metrics))
-        .route("/v1/mcp", post(mcp))
-        .with_state(state)
+        .route("/v1/mcp", post(mcp));
+    #[cfg(feature = "browser")]
+    let router = router.route("/v1/browser/stream", get(browser_stream));
+    router.with_state(state)
+}
+
+#[cfg(feature = "browser")]
+async fn browser_stream(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    upgrade: axum::extract::ws::WebSocketUpgrade,
+) -> Response {
+    if !authorized(&headers, state.token.as_deref(), state.platform_auth) {
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    }
+    if !state.browser_available {
+        return (StatusCode::SERVICE_UNAVAILABLE, "browser unavailable").into_response();
+    }
+    upgrade
+        .on_upgrade(move |mut socket| async move {
+            use axum::extract::ws::Message;
+            let mut frames = interval(Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    _ = frames.tick() => {
+                        let frame = match state.browser.screenshot(false, None).await {
+                            Ok(frame) => frame,
+                            Err(error) => json!({"error": error}),
+                        };
+                        let Ok(payload) = serde_json::to_string(&frame) else { break; };
+                        if !matches!(timeout(Duration::from_secs(2), socket.send(Message::Text(payload.into()))).await, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                    message = socket.recv() => {
+                        match message {
+                            Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        })
+        .into_response()
 }
 
 async fn health_live() -> Json<Value> {
@@ -239,10 +314,22 @@ async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Respons
         "gpu_name": detect_nvidia_gpu().await,
         "tags": tags,
         "policy": env::var("SANDBOX_NODE_POLICY").unwrap_or_else(|_| "ask-first".into()),
-        "capabilities": ["files"],
+        "capabilities": node_capabilities(&state),
         "allowed_tools": allowed
     }))
     .into_response()
+}
+
+fn node_capabilities(state: &AppState) -> Vec<&'static str> {
+    #[allow(unused_mut)]
+    let mut capabilities = vec!["files"];
+    #[cfg(feature = "browser")]
+    if state.browser_available {
+        capabilities.push("browser");
+    }
+    #[cfg(not(feature = "browser"))]
+    let _ = state;
+    capabilities
 }
 
 async fn metrics(State(state): State<AppState>) -> Response {
@@ -336,13 +423,29 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
     if !args.is_object() {
         return rpc_error(id, -32602, "arguments must be an object", StatusCode::OK);
     }
-    let known = [
+    #[allow(unused_mut)]
+    let mut known = Vec::from([
         "read_file",
         "write_file",
         "edit_file",
         "search_files",
         "run_command",
-    ];
+    ]);
+    #[cfg(feature = "browser")]
+    if state.browser_available {
+        known.extend([
+            "browser_navigate",
+            "browser_click",
+            "browser_click_at",
+            "browser_type",
+            "browser_type_text",
+            "browser_press_key",
+            "browser_scroll",
+            "browser_back",
+            "browser_forward",
+            "browser_screenshot",
+        ]);
+    }
     if !known.contains(&name) {
         return rpc_error(id, -32602, &format!("unknown tool: {name}"), StatusCode::OK);
     }
@@ -361,7 +464,7 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
             StatusCode::OK,
         );
     }
-    if state.fleet_mode && matches!(name, "write_file" | "edit_file" | "run_command") {
+    if state.fleet_mode && requires_approval(name) {
         let message = state
             .approval_secret
             .as_deref()
@@ -385,12 +488,74 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
             return rpc_error(id, -32003, &message, StatusCode::OK);
         }
     }
-    let result = match name {
+    let result: Result<Value, String> = match name {
         "read_file" => read_file(&state.workspace, &args),
         "write_file" => write_file(&state.workspace, &args),
         "edit_file" => edit_file(&state.workspace, &args),
         "search_files" => search_files(&state.workspace, &args),
         "run_command" => run_command(&state.root_path, &args).await,
+        #[cfg(feature = "browser")]
+        "browser_navigate" => state.browser.navigate(args["url"].as_str().unwrap()).await,
+        #[cfg(feature = "browser")]
+        "browser_click" => {
+            state
+                .browser
+                .click(args["selector"].as_str().unwrap())
+                .await
+        }
+        #[cfg(feature = "browser")]
+        "browser_click_at" => {
+            state
+                .browser
+                .click_at(args["x"].as_i64().unwrap(), args["y"].as_i64().unwrap())
+                .await
+        }
+        #[cfg(feature = "browser")]
+        "browser_type" => {
+            state
+                .browser
+                .type_text(
+                    args["selector"].as_str().unwrap(),
+                    args["text"].as_str().unwrap(),
+                )
+                .await
+        }
+        #[cfg(feature = "browser")]
+        "browser_type_text" => {
+            state
+                .browser
+                .type_active(
+                    args["text"].as_str().unwrap(),
+                    args["submit"].as_bool().unwrap_or(false),
+                )
+                .await
+        }
+        #[cfg(feature = "browser")]
+        "browser_press_key" => state.browser.press_key(args["key"].as_str().unwrap()).await,
+        #[cfg(feature = "browser")]
+        "browser_scroll" => {
+            state
+                .browser
+                .scroll(
+                    args["delta_x"].as_i64().unwrap_or(0),
+                    args["delta_y"].as_i64().unwrap_or(500),
+                )
+                .await
+        }
+        #[cfg(feature = "browser")]
+        "browser_back" => state.browser.back().await,
+        #[cfg(feature = "browser")]
+        "browser_forward" => state.browser.forward().await,
+        #[cfg(feature = "browser")]
+        "browser_screenshot" => {
+            state
+                .browser
+                .screenshot(
+                    args["full_page"].as_bool().unwrap_or(false),
+                    args["max_dim"].as_u64().map(|value| value as u32),
+                )
+                .await
+        }
         _ => unreachable!(),
     };
     match result {
@@ -402,14 +567,54 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
     }
 }
 
+fn requires_approval(name: &str) -> bool {
+    matches!(name, "write_file" | "edit_file" | "run_command") || {
+        #[cfg(feature = "browser")]
+        {
+            matches!(
+                name,
+                "browser_navigate"
+                    | "browser_click"
+                    | "browser_click_at"
+                    | "browser_type"
+                    | "browser_type_text"
+                    | "browser_press_key"
+                    | "browser_scroll"
+                    | "browser_back"
+                    | "browser_forward"
+            )
+        }
+        #[cfg(not(feature = "browser"))]
+        {
+            false
+        }
+    }
+}
+
 fn tool_specs(state: &AppState) -> Vec<Value> {
-    let all = vec![
+    #[allow(unused_mut)]
+    let mut all = vec![
         json!({"name":"read_file","description":"Read lines from a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"start_line":{"type":"integer","minimum":1,"default":1},"end_line":{"type":"integer","minimum":1,"maximum":2000,"default":200}},"required":["path"],"additionalProperties":false}}),
         json!({"name":"write_file","description":"Write a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"content":{"type":"string"},"overwrite":{"type":"boolean","default":false},},"required":["path","content"],"additionalProperties":false}}),
         json!({"name":"edit_file","description":"Replace target text inside a workspace file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"target":{"type":"string","minLength":1},"replacement":{"type":"string"}},"required":["path","target","replacement"],"additionalProperties":false}}),
         json!({"name":"search_files","description":"Search for a string across workspace files.","inputSchema":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":500},"path":{"type":"string","minLength":1,"maxLength":512,"default":"."}},"required":["query"],"additionalProperties":false}}),
         json!({"name":"run_command","description":"Execute a shell command inside the workspace root.","inputSchema":{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":4000},"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30}},"required":["command"],"additionalProperties":false}}),
     ];
+    #[cfg(feature = "browser")]
+    if state.browser_available {
+        all.extend([
+        json!({"name":"browser_navigate","description":"Navigate the headless browser to an http(s) URL.","inputSchema":{"type":"object","properties":{"url":{"type":"string","minLength":1,"maxLength":2048}},"required":["url"],"additionalProperties":false}}),
+        json!({"name":"browser_click","description":"Click an element matching a selector in the browser.","inputSchema":{"type":"object","properties":{"selector":{"type":"string","minLength":1,"maxLength":512}},"required":["selector"],"additionalProperties":false}}),
+        json!({"name":"browser_click_at","description":"Click at (x, y) viewport coordinates in the browser.","inputSchema":{"type":"object","properties":{"x":{"type":"integer","minimum":0,"maximum":10000},"y":{"type":"integer","minimum":0,"maximum":10000}},"required":["x","y"],"additionalProperties":false}}),
+        json!({"name":"browser_type","description":"Type text into an input matching a selector.","inputSchema":{"type":"object","properties":{"selector":{"type":"string","minLength":1,"maxLength":512},"text":{"type":"string","maxLength":4000}},"required":["selector","text"],"additionalProperties":false}}),
+        json!({"name":"browser_type_text","description":"Type text into the currently focused element in the browser.","inputSchema":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":4000},"submit":{"type":"boolean","default":false}},"required":["text"],"additionalProperties":false}}),
+        json!({"name":"browser_press_key","description":"Press a keyboard key in the browser.","inputSchema":{"type":"object","properties":{"key":{"type":"string","minLength":1,"maxLength":64}},"required":["key"],"additionalProperties":false}}),
+        json!({"name":"browser_scroll","description":"Scroll the browser viewport.","inputSchema":{"type":"object","properties":{"delta_x":{"type":"integer","minimum":-5000,"maximum":5000,"default":0},"delta_y":{"type":"integer","minimum":-5000,"maximum":5000,"default":500}},"additionalProperties":false}}),
+        json!({"name":"browser_back","description":"Navigate back in browser history.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"name":"browser_forward","description":"Navigate forward in browser history.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+        json!({"name":"browser_screenshot","description":"Capture a base64 PNG screenshot of the browser viewport.","inputSchema":{"type":"object","properties":{"full_page":{"type":"boolean","default":false},"max_dim":{"type":["integer","null"],"minimum":128,"maximum":4096,"default":null}},"additionalProperties":false}}),
+        ]);
+    }
     all.into_iter()
         .filter(|tool| {
             let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
@@ -820,6 +1025,24 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "edit_file" => &["path", "target", "replacement"],
         "search_files" => &["query", "path"],
         "run_command" => &["command", "timeout_seconds"],
+        #[cfg(feature = "browser")]
+        "browser_navigate" => &["url"],
+        #[cfg(feature = "browser")]
+        "browser_click" => &["selector"],
+        #[cfg(feature = "browser")]
+        "browser_click_at" => &["x", "y"],
+        #[cfg(feature = "browser")]
+        "browser_type" => &["selector", "text"],
+        #[cfg(feature = "browser")]
+        "browser_type_text" => &["text", "submit"],
+        #[cfg(feature = "browser")]
+        "browser_press_key" => &["key"],
+        #[cfg(feature = "browser")]
+        "browser_scroll" => &["delta_x", "delta_y"],
+        #[cfg(feature = "browser")]
+        "browser_back" | "browser_forward" => &[],
+        #[cfg(feature = "browser")]
+        "browser_screenshot" => &["full_page", "max_dim"],
         _ => return Err(format!("unknown tool: {name}")),
     };
     if let Some(extra) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
@@ -858,6 +1081,73 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "run_command" => {
             required_string(args, "command", 4000)?;
             let _ = uint_arg(args, "timeout_seconds", 30, 1, 120)?;
+        }
+        #[cfg(feature = "browser")]
+        "browser_navigate" => {
+            required_string(args, "url", 2048)?;
+        }
+        #[cfg(feature = "browser")]
+        "browser_click" => {
+            required_string(args, "selector", 512)?;
+        }
+        #[cfg(feature = "browser")]
+        "browser_click_at" => {
+            let _ = uint_arg(args, "x", 0, 0, 10000)?;
+            let _ = uint_arg(args, "y", 0, 0, 10000)?;
+        }
+        #[cfg(feature = "browser")]
+        "browser_type" => {
+            required_string(args, "selector", 512)?;
+            if args
+                .get("text")
+                .and_then(Value::as_str)
+                .is_none_or(|text| text.chars().count() > 4000)
+            {
+                return Err(
+                    "invalid arguments: text must be a string of at most 4000 characters".into(),
+                );
+            }
+        }
+        #[cfg(feature = "browser")]
+        "browser_type_text" => {
+            required_string(args, "text", 4000)?;
+            if args.get("submit").is_some() && args["submit"].as_bool().is_none() {
+                return Err("invalid arguments: submit must be a boolean".into());
+            }
+        }
+        #[cfg(feature = "browser")]
+        "browser_press_key" => {
+            required_string(args, "key", 64)?;
+        }
+        #[cfg(feature = "browser")]
+        "browser_scroll" => {
+            for key in ["delta_x", "delta_y"] {
+                if let Some(value) = args.get(key) {
+                    if value
+                        .as_i64()
+                        .is_none_or(|value| !(-5000..=5000).contains(&value))
+                    {
+                        return Err(format!("invalid arguments: {key} is out of range"));
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "browser")]
+        "browser_back" | "browser_forward" => {}
+        #[cfg(feature = "browser")]
+        "browser_screenshot" => {
+            if args.get("full_page").is_some() && args["full_page"].as_bool().is_none() {
+                return Err("invalid arguments: full_page must be a boolean".into());
+            }
+            if let Some(value) = args.get("max_dim") {
+                if !value.is_null()
+                    && value
+                        .as_u64()
+                        .is_none_or(|dim| !(128..=4096).contains(&dim))
+                {
+                    return Err("invalid arguments: max_dim is out of range".into());
+                }
+            }
         }
         _ => unreachable!(),
     }
@@ -1055,6 +1345,10 @@ mod tests {
             },
             fleet_mode: fleet,
             node_info_requests: Arc::new(AtomicU64::new(0)),
+            #[cfg(feature = "browser")]
+            browser: Arc::new(browser::BrowserSession::default()),
+            #[cfg(feature = "browser")]
+            browser_available: false,
         }
     }
 
@@ -1161,6 +1455,58 @@ mod tests {
                 .iter()
                 .any(|t| t["name"] == "read_file")
         );
+    }
+
+    #[cfg(feature = "browser")]
+    #[test]
+    fn browser_contract_is_feature_gated_and_mutations_require_approval() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = None;
+        assert!(
+            !tool_specs(&app_state)
+                .iter()
+                .any(|tool| tool["name"] == "browser_navigate")
+        );
+        app_state.browser_available = true;
+        let names: Vec<String> = tool_specs(&app_state)
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+            .collect();
+        for name in ["browser_navigate", "browser_click", "browser_screenshot"] {
+            assert!(
+                names.iter().any(|listed| listed == name),
+                "missing browser tool {name}"
+            );
+        }
+        for name in [
+            "browser_navigate",
+            "browser_click",
+            "browser_click_at",
+            "browser_type",
+            "browser_type_text",
+            "browser_press_key",
+            "browser_scroll",
+            "browser_back",
+            "browser_forward",
+        ] {
+            assert!(requires_approval(name), "{name} must require approval");
+        }
+        assert!(!requires_approval("browser_screenshot"));
+    }
+
+    #[cfg(feature = "browser")]
+    #[test]
+    fn browser_tool_arguments_are_bounded_and_strict() {
+        assert!(validate_args("browser_navigate", &json!({"url":"https://example.com"})).is_ok());
+        assert!(browser::validate_url("https://example.com").is_ok());
+        assert!(browser::validate_url("http://127.0.0.1:8080/").is_ok());
+        assert!(browser::validate_url("file:///etc/passwd").is_err());
+        assert!(validate_args("browser_click_at", &json!({"x":10001,"y":0})).is_err());
+        assert!(validate_args("browser_type_text", &json!({"text":"hi","submit":"yes"})).is_err());
+        assert!(validate_args("browser_scroll", &json!({"delta_x":0,"delta_y":5001})).is_err());
+        assert!(validate_args("browser_screenshot", &json!({"max_dim":64})).is_err());
+        assert!(validate_args("browser_back", &json!({"unexpected":true})).is_err());
     }
 
     #[tokio::test]
