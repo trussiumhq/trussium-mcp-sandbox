@@ -21,7 +21,10 @@ from zeroconf import Error as ZeroconfError
 from trussium_mcp_sandbox.approval import ApprovalVerifier
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
 from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
-from trussium_mcp_sandbox.discovery import configured_advertiser
+from trussium_mcp_sandbox.discovery import (
+    configured_advertiser,
+    configured_discovery_hostname,
+)
 from trussium_mcp_sandbox.mcp import create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
@@ -200,20 +203,9 @@ def create_app(
         disk = shutil.disk_usage(root)
         raw_tags = os.environ.get("SANDBOX_NODE_TAGS", "")
         tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
-        advertised_hostname = (
-            os.environ.get(
-                "SANDBOX_MDNS_HOSTNAME",
-                os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname()),
-            )
-            .strip()
-            .rstrip(".")
-            .lower()
-        )
-        if not advertised_hostname.endswith(".local"):
-            advertised_hostname = f"{advertised_hostname}.local"
         return {
             "node_id": os.environ.get("SANDBOX_NODE_ID") or socket.gethostname(),
-            "hostname": advertised_hostname,
+            "hostname": configured_discovery_hostname(),
             "os": platform.system().lower(),
             "arch": platform.machine(),
             "cpu_count": os.cpu_count() or 1,

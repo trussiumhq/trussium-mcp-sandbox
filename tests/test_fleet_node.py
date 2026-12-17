@@ -60,10 +60,23 @@ def test_node_info_uses_discovery_hostname_when_configured(
 ) -> None:
     monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
     monkeypatch.setenv("SANDBOX_MDNS_HOSTNAME", "sandbox-host.local")
+    monkeypatch.setenv("SANDBOX_DISCOVERY_HOSTNAME", "legacy-name.local")
     client = TestClient(create_app(workspace_root=tmp_path))
     response = client.get("/node/info", headers={"Authorization": "Bearer secret-node-token"})
     assert response.status_code == 200
     assert response.json()["hostname"] == "sandbox-host.local"
+
+
+def test_node_info_uses_legacy_discovery_hostname_as_fallback(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
+    monkeypatch.delenv("SANDBOX_MDNS_HOSTNAME", raising=False)
+    monkeypatch.setenv("SANDBOX_DISCOVERY_HOSTNAME", "legacy-name")
+    client = TestClient(create_app(workspace_root=tmp_path))
+    response = client.get("/node/info", headers={"Authorization": "Bearer secret-node-token"})
+    assert response.status_code == 200
+    assert response.json()["hostname"] == "legacy-name.local"
 
 
 def test_node_tool_allowlist_is_enforced_and_reported(tmp_path: Path, monkeypatch: Any) -> None:
