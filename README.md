@@ -99,9 +99,15 @@ currently covers the health, node metadata, Prometheus metrics, JSON-RPC
 `ping`/`tools/list`/`tools/call`, and workspace file/shell tools. It is **not
 yet feature-equivalent** with the Python service: browser automation, the
 browser WebSocket stream, and native desktop control are not implemented in
-Rust. Opt-in mDNS/DNS-SD node advertising is available, but end-to-end
-multi-device discovery parity still needs validation. Keep using the Python
-service for browser and desktop features.
+Rust. Opt-in IPv4 mDNS/DNS-SD node advertising is implemented, but
+cross-platform and network interoperability still need validation. Discovery
+remains non-authoritative: Harness verifies a selected node using its bearer
+token, and manual endpoint entry remains available when multicast is blocked.
+Rust serves HTTP only and its mDNS record currently advertises that HTTP
+listener. For HTTPS through a reverse proxy, manually connect to its HTTPS URL
+and ensure the Harness trusts the proxy certificate; mDNS does not yet carry
+proxy endpoint settings. Otherwise, use the Python service for direct TLS and
+continue using Python for browser and desktop features.
 The Docker/Kubernetes and release defaults remain Python until the full
 Harness integration suite passes against Rust.
 
@@ -157,7 +163,9 @@ authenticated node identity (default: system hostname). The legacy
 Set
 `SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP on multi-homed hosts; do not
 use an interface name. Addresses are refreshed every 30 seconds without
-changing the node ID. The HTTPS scheme is advertised only when both
+changing the node ID. If no eligible private address remains, the service
+record is withdrawn and is registered again with the same identity when an
+address returns. The HTTPS scheme is advertised only when both
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
 Python Sandbox listener. The Rust preview does not support native TLS and
 rejects those variables; terminate TLS at a trusted reverse proxy or continue

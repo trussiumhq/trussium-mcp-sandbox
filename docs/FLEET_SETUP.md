@@ -86,6 +86,14 @@ without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
+The Python service can serve HTTPS directly when both TLS files are configured
+and the Harness host trusts the certificate. The Rust preview always advertises
+an HTTP listener endpoint and rejects those TLS settings. If a reverse proxy
+terminates TLS for Rust, connect manually to the proxy's HTTPS URL and ensure
+the Harness host trusts its certificate; mDNS does not currently advertise the
+proxy endpoint. Otherwise, restrict Rust HTTP to a trusted private network and
+acknowledge the Harness plaintext warning.
+
 mDNS uses local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251). It needs no
 internet gateway, cloud account, DNS server, or broad subnet scan. It normally
 does not cross routers or VLANs. Wi-Fi client isolation, multicast filtering,

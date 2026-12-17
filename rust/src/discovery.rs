@@ -266,14 +266,28 @@ impl<P: AdvertisementPublisher> Advertiser<P> {
         config: &DiscoveryConfig,
         addresses: Vec<Ipv4Addr>,
     ) -> Result<bool, String> {
-        let (Some(handle), Some(old)) = (&self.handle, &self.current) else {
-            return Ok(false);
+        let next = match config.advertisement(addresses) {
+            Ok(record) => record,
+            Err(error) if error.starts_with("No private LAN IPv4 address") => {
+                if let Some(handle) = self.handle.take() {
+                    self.publisher.unregister(handle);
+                    self.current = None;
+                    return Ok(true);
+                }
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
         };
-        let next = config.advertisement(addresses)?;
-        if old.addresses == next.addresses {
+        if self.handle.is_none() {
+            self.handle = Some(self.publisher.register(&next)?);
+            self.current = Some(next);
+            return Ok(true);
+        }
+        if self.current.as_ref() == Some(&next) {
             return Ok(false);
         }
-        self.publisher.update(handle, &next)?;
+        self.publisher
+            .update(self.handle.as_ref().unwrap(), &next)?;
         self.current = Some(next);
         Ok(true)
     }
@@ -310,8 +324,14 @@ impl LanAdvertiser {
 
     /// Refreshes changed addresses, returning whether a DNS-SD update occurred.
     pub fn refresh(&mut self) -> Result<bool, String> {
-        self.inner
-            .refresh(&self.config, resolve_addresses(self.config.interface)?)
+        let addresses = match resolve_addresses(self.config.interface) {
+            Ok(addresses) => addresses,
+            Err(error) => {
+                eprintln!("LAN address resolution failed; withdrawing advertisement ({error})");
+                Vec::new()
+            }
+        };
+        self.inner.refresh(&self.config, addresses)
     }
 
     pub fn close(&mut self) {
@@ -335,11 +355,6 @@ fn resolve_addresses(interface: Option<Ipv4Addr>) -> Result<Vec<Ipv4Addr>, Strin
     addresses.retain(|ip| is_private_lan(*ip));
     addresses.sort_unstable();
     addresses.dedup();
-    if addresses.is_empty() {
-        return Err(
-            "No private LAN IPv4 address is available; set SANDBOX_DISCOVERY_INTERFACE".into(),
-        );
-    }
     Ok(addresses)
 }
 
@@ -389,6 +404,77 @@ fn sha256_hex(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct FakeEvents {
+        registered: Vec<ServiceAdvertisement>,
+        updated: Vec<ServiceAdvertisement>,
+        unregistered: usize,
+    }
+
+    struct FakePublisher(std::sync::Arc<std::sync::Mutex<FakeEvents>>);
+
+    impl FakePublisher {
+        fn new() -> (Self, std::sync::Arc<std::sync::Mutex<FakeEvents>>) {
+            let events = std::sync::Arc::new(std::sync::Mutex::new(FakeEvents::default()));
+            (Self(events.clone()), events)
+        }
+    }
+
+    impl AdvertisementPublisher for FakePublisher {
+        type Handle = usize;
+
+        fn register(&self, record: &ServiceAdvertisement) -> Result<Self::Handle, String> {
+            let mut events = self.0.lock().unwrap();
+            events.registered.push(record.clone());
+            Ok(events.registered.len())
+        }
+        fn update(
+            &self,
+            _handle: &Self::Handle,
+            record: &ServiceAdvertisement,
+        ) -> Result<(), String> {
+            self.0.lock().unwrap().updated.push(record.clone());
+            Ok(())
+        }
+        fn unregister(&self, _handle: Self::Handle) {
+            self.0.lock().unwrap().unregistered += 1;
+        }
+    }
+
+    #[test]
+    fn advertiser_withdraws_on_address_loss_and_reregisters_on_recovery() {
+        let (publisher, events) = FakePublisher::new();
+        let mut advertiser = Advertiser::new(publisher);
+        let config = DiscoveryConfig {
+            node_id: "node-stable".into(),
+            hostname: "worker.local".into(),
+            port: 8080,
+            interface: None,
+            capabilities: vec!["mcp".into()],
+            scheme: "http".into(),
+        };
+        let old_ip = Ipv4Addr::new(192, 168, 1, 10);
+        let changed_ip = Ipv4Addr::new(192, 168, 1, 11);
+
+        advertiser.start(&config, vec![old_ip]).unwrap();
+        assert!(advertiser.refresh(&config, vec![changed_ip]).unwrap());
+        assert_eq!(
+            events.lock().unwrap().updated[0].addresses,
+            vec![changed_ip]
+        );
+
+        assert!(advertiser.refresh(&config, vec![]).unwrap());
+        assert_eq!(events.lock().unwrap().unregistered, 1);
+        assert!(!advertiser.refresh(&config, vec![]).unwrap());
+
+        assert!(advertiser.refresh(&config, vec![changed_ip]).unwrap());
+        let events = events.lock().unwrap();
+        assert_eq!(events.registered.len(), 2);
+        assert_eq!(events.registered[0].instance, events.registered[1].instance);
+        assert_eq!(events.registered[1].addresses, vec![changed_ip]);
+    }
+
     #[test]
     fn record_has_compatible_non_secret_metadata() {
         let config = DiscoveryConfig {

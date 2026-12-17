@@ -29,8 +29,10 @@ operating systems.
 
 - Python and Rust CI run side by side during migration.
 - Browser/desktop parity is explicit remaining work; the Python
-  implementations continue to serve those users. Rust has an opt-in mDNS
-  publisher, which still needs multi-OS/network interoperability validation.
+  implementations continue to serve those users. Rust has opt-in mDNS/DNS-SD
+  advertising in its server lifecycle; multi-OS/network interoperability and
+  failure behavior still need validation. Manual endpoint entry remains the
+  fallback when multicast is blocked.
 - A Rust binary or image is a preview until the Harness integration and
   operational checks pass.
 - Shell execution is not an OS sandbox. It runs with the service process's

@@ -127,14 +127,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     let port_number = port.parse::<u16>()?;
     let mut advertiser = match discovery::LanAdvertiser::from_env(port_number, &["mcp", "files"]) {
-        Ok(Some(mut advertiser)) => match advertiser.start() {
-            Ok(()) => Some(advertiser),
-            Err(error) => {
+        Ok(Some(mut advertiser)) => {
+            if let Err(error) = advertiser.start() {
                 eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
-                advertiser.close();
-                None
             }
-        },
+            // Keep the configured advertiser alive so the periodic refresh
+            // can retry registration after multicast or address recovery.
+            Some(advertiser)
+        }
         Ok(None) => None,
         Err(error) => {
             eprintln!(

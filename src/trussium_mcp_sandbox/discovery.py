@@ -163,11 +163,15 @@ class SandboxDiscoveryAdvertisement:
 
     def refresh(self) -> bool:
         """Publish current LAN addresses while preserving the stable node ID."""
-        if self._zeroconf is None or self._service is None:
-            return False
         addresses = self._addresses()
         if not addresses:
-            return False
+            if self._zeroconf is None:
+                return False
+            self.close()
+            return True
+        if self._zeroconf is None or self._service is None:
+            self.start()
+            return True
         if addresses == self._service.addresses:
             return False
         self._service.addresses = addresses

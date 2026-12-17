@@ -159,6 +159,36 @@ def test_address_changes_refresh_same_node_record(monkeypatch: Any) -> None:
     advertiser.close()
 
 
+def test_address_loss_withdraws_and_recovery_reregisters_stable_service(monkeypatch: Any) -> None:
+    _configure_node(monkeypatch)
+    monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
+    addresses = ["192.168.1.42"]
+
+    def resolve(*_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
+        return [(2, 2, 0, "", (addresses[0], 0))] if addresses[0] else []
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+    original = _FakeZeroconf.instances[-1].registered[0]
+    first_zeroconf = _FakeZeroconf.instances[-1]
+
+    addresses[0] = ""
+    assert advertiser.refresh() is True
+    assert first_zeroconf.unregistered == [original]
+    assert first_zeroconf.closed
+    assert advertiser.refresh() is False
+
+    addresses[0] = "192.168.1.43"
+    assert advertiser.refresh() is True
+    recovered = _FakeZeroconf.instances[-1].registered[0]
+    assert recovered.name == original.name
+    assert recovered.server == original.server
+    assert recovered.addresses == [b"\xc0\xa8\x01\x2b"]
+    advertiser.close()
+
+
 def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
     monkeypatch: Any,
 ) -> None:

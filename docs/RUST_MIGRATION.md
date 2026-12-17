@@ -17,8 +17,9 @@ The Rust binary currently implements:
 - `read_file`, `write_file`, `edit_file`, `search_files`, and `run_command`
 - fleet tool allowlists, fail-closed mutation permits, and bounded workspace
   file/command output
-- opt-in IPv4 mDNS/DNS-SD node advertisement using the existing service name,
-  metadata, token precondition, and refresh lifecycle
+- opt-in IPv4 mDNS/DNS-SD advertising using the existing service name and
+  metadata, requiring a configured node ID and bearer token, with address
+  refresh and graceful unregister in the server lifecycle
 
 Workspace file operations use capability-relative filesystem access. This
 does not make `run_command` an operating-system sandbox: an approved shell
@@ -29,12 +30,19 @@ and isolate the service using OS/container policy.
 The Rust preview does not yet implement browser tools or
 `WS /v1/browser/stream`, or native desktop tools. Their absence is reflected in
 the Rust `tools/list` and node capabilities. Use the Python service for these
-capabilities. The mDNS publisher is opt-in and skips startup when multicast or
-LAN address resolution is unavailable; validate discovery between the target
-operating systems and networks before relying on it in production. The Rust
-preview serves HTTP only; it rejects `SANDBOX_TLS_CERTFILE` and
-`SANDBOX_TLS_KEYFILE`. Terminate TLS at a trusted reverse proxy or use the
-Python service when direct TLS is required.
+capabilities. Rust LAN discovery is implemented and opt-in. If address
+resolution fails or no eligible private address remains, the old record is
+withdrawn; periodic refresh retries registration when an address returns.
+Discovery still needs interoperability testing across supported operating
+systems, firewalls, Wi-Fi access points, VPNs, and container/network topologies
+before production reliance. If multicast is unavailable, add the node manually
+in Harness Fleet Settings; the Harness still authenticates node identity with
+its bearer token. The Rust preview serves HTTP only, always advertises `http`,
+and rejects `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE`. To use HTTPS via a
+reverse proxy, manually connect to the proxy's HTTPS URL and ensure its
+certificate is trusted by the Harness host; mDNS does not yet advertise proxy
+endpoints. Otherwise, use the Python service with direct TLS or restrict Rust
+HTTP to a trusted LAN and acknowledge the Harness plaintext warning.
 
 ## Local build and tests
 
@@ -58,7 +66,8 @@ TRUSSIUM_HARNESS_SRC=../trussium-agent-harness/src \
 This smoke test checks the shared client contract for the implemented subset;
 it is not a replacement for `tests/integration/test_two_node_fleet.py`. Full
 two-node parity remains blocked on Rust browser automation, WebSocket stream,
-and mDNS/DNS-SD support.
+runtime integration and cross-platform validation of mDNS/DNS-SD, and approval
+and token-rotation integration coverage.
 
 ## Rollout gate
 
@@ -74,8 +83,8 @@ artifacts to make Rust the default until all of the following are complete:
 3. Native desktop support is either ported and tested on supported OSes or
    explicitly maintained by the Python service.
 4. LAN discovery interoperates across supported OS/network combinations,
-   refreshes addresses reliably when multicast is available, and manual
-   endpoint flow remains available when it is blocked.
+   refreshes addresses reliably when multicast is available, multicast failure
+   remains nonfatal, and manual endpoint flow remains available when blocked.
 5. Existing Python unit, container, Kubernetes, and Harness workflows pass.
 6. Benchmarks compare like-for-like workloads and images before performance or
    memory claims are made.
