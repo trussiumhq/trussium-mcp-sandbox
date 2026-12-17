@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.2 (2026-12-17)
+
+### Bug Fixes
+
+- Unify advertised and authenticated node hostname
+  ([#43](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/43),
+  [`d09ae4b`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d09ae4b827baa08967bf1fb06ab87f7c155038f8))
+
+
 ## v0.10.1 (2026-12-17)
 
 ### Bug Fixes
