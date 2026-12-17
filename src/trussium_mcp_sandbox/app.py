@@ -18,6 +18,7 @@ from fastapi import FastAPI, Header, HTTPException, Response, WebSocket, WebSock
 from trussium_mcp_sandbox.approval import ApprovalVerifier
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
 from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
+from trussium_mcp_sandbox.discovery import configured_advertiser
 from trussium_mcp_sandbox.mcp import create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
@@ -39,9 +40,27 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        advertiser = None
+        discovery_enabled = os.environ.get(
+            "SANDBOX_DISCOVERY_ENABLED", "false"
+        ).strip().lower() in {"1", "true", "yes", "on"}
+        if discovery_enabled:
+            desktop_enabled = os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
+            capabilities = ["files", "browser"]
+            if desktop_enabled:
+                capabilities.append("desktop")
+            advertiser = configured_advertiser(
+                port=int(os.environ.get("PORT", "8080")), capabilities=capabilities
+            )
         try:
+            if advertiser is not None:
+                # Discovery is opt-in. Invalid identity/auth configuration should
+                # fail startup rather than quietly advertise a node without auth.
+                advertiser.start()
             yield
         finally:
+            if advertiser is not None:
+                advertiser.close()
             await browser_session.aclose()
 
     app = FastAPI(title="Trussium MCP Sandbox", version="0.1.0", lifespan=lifespan)
@@ -138,8 +157,17 @@ def create_app(
         disk = shutil.disk_usage(root)
         raw_tags = os.environ.get("SANDBOX_NODE_TAGS", "")
         tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
+        advertised_hostname = (
+            os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname())
+            .strip()
+            .rstrip(".")
+            .lower()
+        )
+        if not advertised_hostname.endswith(".local"):
+            advertised_hostname = f"{advertised_hostname}.local"
         return {
             "node_id": os.environ.get("SANDBOX_NODE_ID") or socket.gethostname(),
+            "hostname": advertised_hostname,
             "os": platform.system().lower(),
             "arch": platform.machine(),
             "cpu_count": os.cpu_count() or 1,
@@ -227,4 +255,14 @@ def create_app(
 def main() -> None:
     host = os.environ.get("HOST", "0.0.0.0")
     port = int(os.environ.get("PORT", "8080"))
-    uvicorn.run(create_app(), host=host, port=port)
+    tls_cert = os.environ.get("SANDBOX_TLS_CERTFILE")
+    tls_key = os.environ.get("SANDBOX_TLS_KEYFILE")
+    if bool(tls_cert) != bool(tls_key):
+        raise ValueError("Set both SANDBOX_TLS_CERTFILE and SANDBOX_TLS_KEYFILE for HTTPS")
+    uvicorn.run(
+        create_app(),
+        host=host,
+        port=port,
+        ssl_certfile=tls_cert,
+        ssl_keyfile=tls_key,
+    )
