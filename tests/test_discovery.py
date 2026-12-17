@@ -176,7 +176,7 @@ def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
 
     zc = _FakeZeroconf.instances[-1]
     assert "interfaces" not in zc.kwargs
-    assert zc.kwargs["ip_version"] is discovery.IPVersion.V4Only
+    assert zc.kwargs["ip_version"].name == "V4Only"
     advertiser.close()
 
 
