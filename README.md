@@ -42,12 +42,14 @@ workflows do not require the Sandbox.
 For a single local Sandbox, set the Harness MCP endpoint to
 `http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
 For remote computer use, run one Sandbox per computer, give each node a unique
-ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`, and
-connect it manually from Harness **Settings → Fleet** over a private network or
-authenticated VPN. The Harness owns node registration, run targeting, and
-dispatch; the Sandbox enforces its own tool allowlist and workspace boundary.
-Nodes do not discover one another, and remote actions are never silently
-redirected to another node.
+ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`. The
+Sandbox can optionally advertise its hostname on the local link with mDNS/DNS-SD
+when `SANDBOX_DISCOVERY_ENABLED=true`; the Harness still requires an explicit
+user connect and authenticated node verification. Manual endpoint entry remains
+available. Discovery does not require internet access and does not authorize a
+node. The Harness owns node registration, run targeting, and dispatch; the
+Sandbox enforces its own tool allowlist and workspace boundary. Remote actions
+are never silently redirected to another node.
 
 Fleet approval is a **preview** feature. Configure a unique
 `SANDBOX_FLEET_APPROVAL_SECRET` (at least 32 random bytes) on each Sandbox node
@@ -57,9 +59,11 @@ for the selected node and run, carrying the tool and arguments. The Sandbox
 validates the permit's signature, node, run ID (against the request's
 `X-Trussium-Run-ID` header), tool, arguments, expiry, and replay
 status. It still applies `SANDBOX_ALLOWED_TOOLS` and `WORKSPACE_ROOT` policy.
-Local mode remains compatible and does not require fleet permits. Pairing codes
-and broad subnet discovery are not supported; connect nodes manually over a
-private network.
+Local mode remains compatible and does not require fleet permits. Pairing codes,
+NAT traversal, and broad subnet scanning are not supported. mDNS/DNS-SD is
+limited to the local network link and may be blocked by Wi-Fi client isolation,
+multicast filtering, or firewall rules. It normally does not cross routers or
+VLANs.
 
 Consumed permit nonces are stored transactionally in SQLite at
 `SANDBOX_APPROVAL_STATE_PATH`. Keep this file on durable, node-local storage so
@@ -97,6 +101,11 @@ export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsa
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
+# Optional: advertise this node over the local Wi-Fi/LAN (off by default).
+export SANDBOX_DISCOVERY_ENABLED=true
+export SANDBOX_DISCOVERY_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
+# Optional on multi-network hosts: bind discovery to the LAN interface address.
+# export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 trussium-mcp-sandbox
 ```
 
@@ -106,3 +115,25 @@ or desktop tools only when intended. The hub checks the bearer token for both
 node health and MCP calls; removing the node from the hub is not a substitute
 for rotating the token on this sandbox. Keep the service on a private network or
 authenticated VPN and protect `/metrics` with network policy when exposed.
+
+Discovery advertises only the stable node ID, hostname, port, transport scheme,
+and capability hints. It never advertises tokens, approval secrets, or workspace
+paths. These mDNS records are unauthenticated and can be spoofed; the Harness
+must authenticate the selected endpoint and compare its reported node ID and
+hostname before saving credentials. The Sandbox and Harness must be on the same
+local link. The access point must pass multicast and allow peer-to-peer traffic.
+Allow UDP 5353 for mDNS and the configured Sandbox TCP port between the two
+computers; do not open either service to the public internet.
+
+Use HTTPS on a LAN when you can. Install a certificate and its issuing CA on the
+Sandbox and Harness computers, with a certificate name matching the advertised
+`.local` hostname, then set both `SANDBOX_TLS_CERTFILE` and
+`SANDBOX_TLS_KEYFILE`; for example, use port `8443` by setting `PORT=8443`.
+The Harness advertises and uses HTTPS for that node. Without TLS, the bearer
+token and tool traffic use plaintext HTTP and can be observed by other devices
+on the Wi-Fi. A spoofed discovery record can capture the bearer token before
+identity verification; the Harness requires an explicit acknowledgement before
+sending credentials to a discovered HTTP endpoint. Prefer trusted HTTPS; use
+HTTP only on a trusted private LAN.
+See [Fleet node setup](docs/FLEET_SETUP.md) for the full network and credential
+procedure.

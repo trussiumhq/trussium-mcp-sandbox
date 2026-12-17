@@ -20,13 +20,24 @@ export SANDBOX_APPROVAL_STATE_PATH="$HOME/.local/share/trussium-mcp-sandbox/appr
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_NODE_TAGS="linux"
 export SANDBOX_NODE_POLICY="ask-first"
+# Optional: advertise the node via mDNS/DNS-SD (disabled by default).
+export SANDBOX_DISCOVERY_ENABLED=true
+export SANDBOX_DISCOVERY_HOSTNAME="worker-1" # defaults to the system hostname
+# Optional: select one private LAN interface on multi-homed computers.
+# export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 trussium-mcp-sandbox
 ```
 
 Keep the generated credentials in a secret manager or protected environment
-file. Do not reuse either credential across nodes. Configure the node's private
-MCP URL and bearer token in Harness **Settings → Fleet → Add a computer**, enter
-the same `SANDBOX_FLEET_APPROVAL_SECRET` for that node, then test the connection.
+file. Do not reuse either credential across nodes. The Harness can discover the
+node when both computers are on the same local network link and discovery is
+enabled. In Harness **Settings → Fleet**, enable LAN discovery, scan, select the
+node, and enter its bearer token and matching `SANDBOX_FLEET_APPROVAL_SECRET`.
+The Harness authenticates `/node/info`, checks the returned node ID and hostname
+against the advertised record, and only then saves the node credentials. The
+node is not selected for a run until the user chooses it separately. Use **Add a
+computer** to enter a private MCP endpoint manually when discovery is disabled
+or unavailable.
 Generate a different approval secret for every node; the example creates 48
 random bytes (above the 32-byte minimum). Treat both values as secrets: do not
 put them in source control, screenshots, or logs. The Harness and Sandbox must
@@ -55,9 +66,31 @@ missing or mismatched permit. The node still enforces
 beyond its local policy. This approval flow is in preview. Local Harness mode
 remains compatible and does not require fleet permits.
 
-Nodes are connected manually. Pairing codes and broad subnet discovery are not
-supported. Use a private network or authenticated VPN and configure the same
-per-node approval secret in Harness Fleet Settings and the Sandbox process.
+Discovery is opt-in, on-demand, and link-local. DNS-SD advertises only the node
+ID, hostname, port, transport scheme, and capability hints—never credentials or
+workspace paths. The information is unauthenticated and can be spoofed; it does
+not grant access. The Harness verifies the selected node with its bearer token
+before saving credentials. Pairing codes, broad subnet scans, NAT traversal, and
+cloud relay are not supported.
+
+An internet gateway is not required: the Harness and Sandbox can communicate
+over the same Wi-Fi access point while it has no internet uplink. The access
+point must pass local multicast and peer-to-peer device traffic. Permit UDP
+5353 for mDNS and the configured Sandbox TCP port between the computers. mDNS
+usually stays on one local link and does not cross a router or VLAN. If discovery
+is blocked, check Wi-Fi client isolation and firewalls or use manual endpoint
+entry.
+
+The Sandbox can use HTTPS when started with both `SANDBOX_TLS_CERTFILE` and
+`SANDBOX_TLS_KEYFILE`; set `PORT` to the certificate listener port. The
+certificate must be trusted by the Harness host and match the advertised
+hostname. The Harness advertises `https` when TLS is configured. Without TLS,
+the bearer token and tool requests travel over plaintext HTTP and can be
+observed on the LAN. A spoofed advertisement can capture the bearer token before
+the Harness has verified the node identity. The Harness requires an explicit
+plaintext-risk acknowledgement before it sends credentials to a discovered HTTP
+endpoint. Prefer HTTPS with a trusted certificate; use HTTP only on a trusted
+private network. Discovery itself does not provide encryption or authentication.
 
 ## Tool permissions
 
