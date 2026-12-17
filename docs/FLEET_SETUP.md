@@ -134,6 +134,12 @@ trusted LAN where possible:
 - **macOS:** In System Settings → Network → Firewall → Options, allow incoming
   connections for the Python/Trussium Sandbox process. Keep local-network
   multicast enabled.
+
+  On macOS 15 and later, Bonjour is also subject to Local Network privacy.
+  Allow the process running the Sandbox in **System Settings → Privacy & Security
+  → Local Network**. If macOS attributes a command-line Sandbox to its launcher,
+  check that launcher’s permission. See [Apple’s local network privacy
+  guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 - **Windows:** In an elevated PowerShell, replace `192.168.1.0/24` with the
   trusted LAN CIDR and `8080` with the configured port:
 
