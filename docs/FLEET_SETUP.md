@@ -31,13 +31,22 @@ trussium-mcp-sandbox
 Keep the generated credentials in a secret manager or protected environment
 file. Do not reuse either credential across nodes. The Harness can discover the
 node when both computers are on the same local network link and discovery is
-enabled. In Harness **Settings → Fleet**, enable LAN discovery, scan, select the
-node, and enter its bearer token and matching `SANDBOX_FLEET_APPROVAL_SECRET`.
+enabled. In Harness **Settings → Fleet**, enable LAN discovery; the Harness
+scans automatically while that settings section is open. Select a discovered
+node and enter its bearer token and matching `SANDBOX_FLEET_APPROVAL_SECRET`.
+Use **Scan local network** to rescan immediately after a network change.
 The Harness authenticates `/node/info`, checks the returned node ID and hostname
 against the advertised record, and only then saves the node credentials. The
 node is not selected for a run until the user chooses it separately. Use **Add a
 computer** to enter a private MCP endpoint manually when discovery is disabled
 or unavailable.
+
+In the broader Trussium platform, local mDNS is one edge discovery source for
+the Harness fleet view. It only finds nodes on the same multicast-enabled link;
+it is not a cloud registry, relay, or cross-network connection. A future remote
+fleet transport can feed the same explicit registration and trust flow, while
+LAN discovery remains usable without internet access or a Trussium Cloud
+account.
 Generate a different approval secret for every node; the example creates 48
 random bytes (above the 32-byte minimum). Treat both values as secrets: do not
 put them in source control, screenshots, or logs. The Harness and Sandbox must
