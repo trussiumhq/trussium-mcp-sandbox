@@ -9,6 +9,7 @@ import re
 import socket
 from typing import Any
 
+import ifaddr
 from zeroconf import Error as ZeroconfError
 from zeroconf import IPVersion, ServiceInfo, Zeroconf
 
@@ -18,37 +19,33 @@ _ALLOWED_CAPABILITIES = frozenset({"mcp", "files", "browser", "desktop"})
 
 
 def _lan_addresses(interface: str = "") -> list[bytes]:
-    """Return private, non-loopback IPv4 addresses for local-link discovery."""
-    candidates: set[str] = set()
-    if interface:
-        candidates.add(interface)
-    else:
-        try:
-            candidates.update(
-                str(sockaddr[0])
-                for family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
-                    socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM
-                )
-                if family == socket.AF_INET
-            )
-        except OSError:
-            return []
-
+    """Return private IPv4 addresses from local interfaces without DNS lookup."""
+    selected_interface = ipaddress.IPv4Address(interface) if interface else None
     result: list[bytes] = []
-    for candidate in sorted(candidates):
-        try:
-            address = ipaddress.IPv4Address(candidate)
-        except ipaddress.AddressValueError:
-            continue
-        if (
-            address.is_private
-            and not address.is_loopback
-            and not address.is_link_local
-            and not address.is_multicast
-            and not address.is_unspecified
-        ):
-            result.append(address.packed)
-    return result
+    try:
+        adapters = ifaddr.get_adapters()
+    except OSError:
+        return result
+
+    candidates: set[ipaddress.IPv4Address] = set()
+    for adapter in adapters:
+        for ip in adapter.ips:
+            if not ip.is_IPv4:
+                continue
+            try:
+                address = ipaddress.IPv4Address(ip.ip)
+            except ipaddress.AddressValueError:
+                continue
+            if (
+                address.is_private
+                and not address.is_loopback
+                and not address.is_link_local
+                and not address.is_multicast
+                and not address.is_unspecified
+                and (selected_interface is None or address == selected_interface)
+            ):
+                candidates.add(address)
+    return [address.packed for address in sorted(candidates)]
 
 
 def _enabled() -> bool:
