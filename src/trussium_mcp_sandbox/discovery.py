@@ -7,7 +7,7 @@ import ipaddress
 import os
 import re
 import socket
-from typing import Any, cast
+from typing import Any
 
 from zeroconf import Error as ZeroconfError
 from zeroconf import IPVersion, ServiceInfo, Zeroconf
@@ -144,8 +144,10 @@ class SandboxDiscoveryAdvertisement:
             server=server_name,
             addresses=addresses,
         )
-        interfaces = [self.interface] if self.interface else None
-        self._zeroconf = Zeroconf(interfaces=cast(Any, interfaces), ip_version=IPVersion.V4Only)
+        if self.interface:
+            self._zeroconf = Zeroconf(interfaces=[self.interface], ip_version=IPVersion.V4Only)
+        else:
+            self._zeroconf = Zeroconf(ip_version=IPVersion.V4Only)
         try:
             self._zeroconf.register_service(self._service)
         except ZeroconfError:

@@ -159,6 +159,27 @@ def test_address_changes_refresh_same_node_record(monkeypatch: Any) -> None:
     advertiser.close()
 
 
+def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
+    monkeypatch: Any,
+) -> None:
+    _configure_node(monkeypatch)
+    monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *_args, **_kwargs: [(2, 2, 0, "", ("192.168.1.42", 0))],
+    )
+
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+
+    zc = _FakeZeroconf.instances[-1]
+    assert "interfaces" not in zc.kwargs
+    assert zc.kwargs["ip_version"].name == "V4Only"
+    advertiser.close()
+
+
 def test_no_private_lan_address_fails_advertisement_safely(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
