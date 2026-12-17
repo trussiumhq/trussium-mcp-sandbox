@@ -70,11 +70,28 @@ TRUSSIUM_HARNESS_SRC=../trussium-agent-harness/src \
   python rust/scripts/harness_smoke.py target/debug/trussium-mcp-sandbox-rs
 ```
 
+`harness_two_node_discovery_smoke.py` starts two Rust nodes and a deterministic
+Harness, calls the real discovery and explicit-connect APIs, checks authenticated
+identity, approves a `write_file` run on the selected node, and verifies the
+other node is neither connected nor modified. CI first attempts live mDNS; when
+multicast or native `.local` resolution is unavailable it reports and uses a
+service-record fixture plus a loopback resolver shim. That fallback validates
+Harness routing and approval integration, not network discovery. To require
+live mDNS and native hostname resolution on a multicast-capable network, set
+`TRUSSIUM_REQUIRE_LIVE_MDNS=1`; strict mode has no fixture or resolver fallback:
+
+```bash
+TRUSSIUM_REQUIRE_LIVE_MDNS=1 \
+  python rust/scripts/harness_two_node_discovery_smoke.py \
+  rust/target/debug/trussium-mcp-sandbox-rs \
+  ../trussium-agent-harness/src
+```
+
 This smoke test checks the shared client contract for the implemented subset;
 it is not a replacement for `tests/integration/test_two_node_fleet.py`. Full
 two-node parity remains blocked on Rust browser automation, WebSocket stream,
-runtime integration and cross-platform validation of mDNS/DNS-SD, and approval
-and token-rotation integration coverage.
+runtime integration and cross-platform validation of mDNS/DNS-SD, plus
+credential rotation integration coverage.
 
 ## Rollout gate
 
