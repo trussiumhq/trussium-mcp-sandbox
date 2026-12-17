@@ -182,6 +182,21 @@ def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
     advertiser.close()
 
 
+def test_selected_advertised_address_does_not_bind_multicast_listener(
+    monkeypatch: Any,
+) -> None:
+    _configure_node(monkeypatch)
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+
+    zc = _FakeZeroconf.instances[-1]
+    assert "interfaces" not in zc.kwargs
+    assert zc.kwargs["ip_version"].name == "V4Only"
+    assert zc.registered[0].addresses == [b"\xc0\xa8\x01\x2a"]
+    advertiser.close()
+
+
 def test_no_private_lan_address_fails_advertisement_safely(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")

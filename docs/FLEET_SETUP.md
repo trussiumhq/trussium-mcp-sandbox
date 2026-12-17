@@ -80,9 +80,10 @@ endpoint hostname for network requests and TLS verification. Configure
 listener serve HTTPS; mDNS reflects this listener configuration automatically.
 The certificate must be trusted by the Harness and include the DNS-SD endpoint
 hostname in its subject alternative names (SAN). `SANDBOX_DISCOVERY_INTERFACE`
-can scope advertising to one local IPv4
-address (not an interface name). Address records refresh every 30 seconds
-without changing the stable node ID. A host
+can select the private LAN IPv4 address placed in the service record (not an
+interface name). Zeroconf keeps its multicast listener on its normal interface
+set so local DNS-SD packets are received on macOS and BSD hosts. Address records
+refresh every 30 seconds without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
