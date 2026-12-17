@@ -110,6 +110,10 @@ interface confirms the local daemon sent it; daemon errors are reported during
 the periodic refresh. A queued registration or absence of an error does not
 prove that another device can receive it. Verify discovery from the Harness on
 the same LAN; multicast filters and client isolation can still block delivery.
+The GitHub-hosted Ubuntu runner used for current CI did not receive the two
+advertisements when strict live-mDNS mode was enabled; the normal fixture-backed
+CI pass does not validate multicast. Physical-device Wi-Fi testing is still
+required, including a run with the internet gateway disconnected.
 
 The Python service can serve HTTPS directly when both TLS files are configured
 and the Harness host trusts the certificate. The Rust preview always advertises
