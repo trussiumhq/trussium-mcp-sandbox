@@ -60,22 +60,27 @@ the Harness registration to revoke/replace access.
 mDNS/DNS-SD advertising is disabled by default. To advertise a node on the same
 local link as the Harness, set `SANDBOX_MDNS_ENABLED=true`; keep the stable
 `SANDBOX_NODE_ID` and a node bearer token configured. The service type is
-`_trussium-mcp._tcp.local.`. The record contains only node ID, hostname, HTTP or
-HTTPS scheme, port, and capability hints. The Harness displays the hostname and
-stable ID so duplicate hostnames remain distinguishable. It asks the user to
-select a discovered node, then checks `/node/info` using that node's bearer
-token and verifies the authenticated node ID and hostname before saving it.
+`_trussium-mcp._tcp.local.`. The record contains only node ID, friendly hostname,
+HTTP or HTTPS scheme, port, and capability hints. DNS-SD also supplies a unique
+resolvable endpoint hostname whose label includes a stable digest of the node
+ID. The Harness displays the friendly hostname and stable ID, connects using
+the endpoint hostname, then checks `/node/info` with that node's bearer token
+and verifies the authenticated node ID and friendly hostname before saving it.
 Discovery never selects a run target or grants tool permissions.
 
 Use `SANDBOX_MDNS_HOSTNAME` to choose the canonical host label advertised and
 returned by authenticated `/node/info`; it takes precedence over the legacy
 `SANDBOX_DISCOVERY_HOSTNAME` setting. If neither is set, the system hostname is
 used. Both mDNS advertising and authenticated identity use the same hostname
-normalization. Configure
+normalization. DNS-SD publishes a separate, unique endpoint hostname derived
+from the friendly hostname plus a stable digest of the node ID; this avoids
+name collisions while preserving the friendly identity. The Harness uses the
+endpoint hostname for network requests and TLS verification. Configure
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` to make the actual Sandbox
 listener serve HTTPS; mDNS reflects this listener configuration automatically.
-The certificate must be trusted by the Harness and match the advertised
-hostname. `SANDBOX_DISCOVERY_INTERFACE` can scope advertising to one local IPv4
+The certificate must be trusted by the Harness and include the DNS-SD endpoint
+hostname in its subject alternative names (SAN). `SANDBOX_DISCOVERY_INTERFACE`
+can scope advertising to one local IPv4
 address (not an interface name). Address records refresh every 30 seconds
 without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
@@ -151,8 +156,10 @@ entry.
 
 The Sandbox can use HTTPS when started with both `SANDBOX_TLS_CERTFILE` and
 `SANDBOX_TLS_KEYFILE`; set `PORT` to the certificate listener port. The
-certificate must be trusted by the Harness host and match the advertised
-hostname. The Harness advertises `https` when TLS is configured. Without TLS,
+certificate must be trusted by the Harness host and include the unique DNS-SD
+SRV endpoint hostname (not just the friendly display hostname) in its subject
+alternative names (SAN). The Harness advertises `https` when TLS is configured.
+Without TLS,
 the bearer token and tool requests travel over plaintext HTTP and can be
 observed on the LAN. A spoofed advertisement can capture the bearer token before
 the Harness has verified the node identity. The Harness requires an explicit

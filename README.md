@@ -43,13 +43,16 @@ For a single local Sandbox, set the Harness MCP endpoint to
 `http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
 For remote computer use, run one Sandbox per computer, give each node a unique
 ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`. The
-Sandbox can optionally advertise its hostname on the local link with mDNS/DNS-SD
+Sandbox can optionally advertise itself on the local link with mDNS/DNS-SD
 when `SANDBOX_MDNS_ENABLED=true`; the Harness still requires an explicit
-user connect and authenticated node verification. Manual endpoint entry remains
-available. Discovery does not require internet access and does not authorize a
-node. The Harness owns node registration, run targeting, and dispatch; the
-Sandbox enforces its own tool allowlist and workspace boundary. Remote actions
-are never silently redirected to another node.
+user connect and authenticated node verification. The friendly hostname shown
+to users is separate from the unique DNS-SD endpoint hostname used to connect.
+For HTTPS, the trusted certificate must include that endpoint hostname in its
+SAN. Manual endpoint entry remains available. Discovery does not require
+internet access and does not authorize a node. The Harness owns node
+registration, run targeting, and dispatch; the Sandbox enforces its own tool
+allowlist and workspace boundary. Remote actions are never silently redirected
+to another node.
 
 Fleet approval is a **preview** feature. Configure a unique
 `SANDBOX_FLEET_APPROVAL_SECRET` (at least 32 random bytes) on each Sandbox node
