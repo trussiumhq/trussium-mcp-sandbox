@@ -44,6 +44,28 @@ certificate is trusted by the Harness host; mDNS does not yet advertise proxy
 endpoints. Otherwise, use the Python service with direct TLS or restrict Rust
 HTTP to a trusted LAN and acknowledge the Harness plaintext warning.
 
+## Browser backend direction
+
+The intended Rust replacement for the Python Playwright backend is
+`chromiumoxide`, an optional Rust client for the Chrome DevTools Protocol
+(CDP). It will control a locally installed Chrome or Chromium process; it is
+not a browser engine and does not eliminate that runtime dependency. Keep it
+behind a Cargo feature so file/shell-only nodes do not compile or launch a
+browser. The Python service remains the supported browser backend until the
+Rust implementation passes the same Harness-facing contract.
+
+Parity means more than opening a page: implement and test the existing browser
+MCP tool names and result shapes, navigation, selector and coordinate input,
+typing, key presses, scrolling, screenshots, bounded timeouts, and the
+authenticated `/v1/browser/stream` WebSocket with frame bounds and safe
+shutdown. Browser mutations must continue to use the existing allowlist and
+fleet approval checks. Do not advertise browser capability when the feature
+is absent or Chromium cannot start. `chromiumoxide` does not provide
+Playwright's locator auto-wait behavior, so the Rust adapter must add bounded
+waits explicitly. Version 0.9.1 is now recorded as an optional Cargo dependency
+for this work, but no Rust browser tools are wired into the service yet. Do not
+switch the default Sandbox implementation until parity and CI checks pass.
+
 ## Local build and tests
 
 The repository CI runs Rust formatting, Clippy, unit tests, and a binary build
@@ -125,8 +147,8 @@ artifacts to make Rust the default until all of the following are complete:
 
 The Rust implementation preserves the existing HTTP/MCP surface for the
 implemented subset and returns only capabilities it can execute. Browser and
-desktop remain optional future components; they must not add their dependencies
-to the core binary or be advertised when absent. The MCP sandbox limits file
+desktop remain optional components; they must not add their dependencies to
+the core binary or be advertised when absent. The MCP sandbox limits file
 tool paths to `WORKSPACE_ROOT`, but shell commands still have the service
 process's OS permissions. Provider routing, model inference, GPU/TPU scheduling,
 and Harness approvals remain separate responsibilities.
