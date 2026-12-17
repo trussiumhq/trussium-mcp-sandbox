@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.9.0 (2026-12-17)
+
+### Bug Fixes
+
+- **discovery**: Narrow optional DNS record types
+  ([#37](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/37),
+  [`9ac949c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/9ac949c7df1790f2ca4f5ee023990f5a772dc9d2))
+
+- **discovery**: Type test service records
+  ([#37](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/37),
+  [`9ac949c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/9ac949c7df1790f2ca4f5ee023990f5a772dc9d2))
+
+### Features
+
+- **discovery**: Advertise sandbox on local network
+  ([#37](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/37),
+  [`9ac949c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/9ac949c7df1790f2ca4f5ee023990f5a772dc9d2))
+
+
 ## v0.8.1 (2026-12-16)
 
 ### Bug Fixes
