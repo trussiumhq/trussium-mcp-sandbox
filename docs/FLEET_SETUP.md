@@ -172,7 +172,9 @@ missing or mismatched permit. The node still enforces
 beyond its local policy. This approval flow is in preview. Local Harness mode
 remains compatible and does not require fleet permits.
 
-Discovery is opt-in, on-demand, and link-local. DNS-SD advertises only the node
+Discovery is opt-in and link-local. Once enabled, the Harness refreshes records
+when Fleet Settings opens and periodically while that panel remains open; the
+user can also request an immediate scan. DNS-SD advertises only the node
 ID, hostname, port, transport scheme, and capability hints—never credentials or
 workspace paths. The information is unauthenticated and can be spoofed; it does
 not grant access. The Harness verifies the selected node with its bearer token
