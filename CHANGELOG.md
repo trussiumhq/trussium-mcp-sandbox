@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.10.0 (2026-12-17)
+
+### Features
+
+- Add opt-in LAN discovery for sandbox nodes
+  ([#39](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/39),
+  [`c93a55d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/c93a55d0beb2176f56ec66fd0377dba7107da75a))
+
+
 ## v0.9.0 (2026-12-17)
 
 ### Bug Fixes
