@@ -44,9 +44,14 @@ def test_advertisement_is_opt_in_and_never_contains_secrets(monkeypatch: Any) ->
     advertiser.start()
 
     service = _FakeZeroconf.instances[-1].registered[0]
-    props = {key.decode(): value.decode() for key, value in service.properties.items()}
+    props: dict[str, str] = {}
+    for key, value in service.properties.items():
+        assert isinstance(key, bytes)
+        assert isinstance(value, bytes)
+        props[key.decode()] = value.decode()
     assert service.type == discovery.SERVICE_TYPE
     assert service.port == 8080
+    assert service.server is not None
     assert service.server.endswith(".local.")
     assert service.addresses == [b"\xc0\xa8\x01\x2a"]
     assert props == {
