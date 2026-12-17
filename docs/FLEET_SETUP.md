@@ -86,6 +86,14 @@ without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
+The Rust preview enumerates local network interfaces directly to select
+private IPv4 addresses; it does not resolve the machine hostname through a DNS
+server to find its LAN address. The friendly hostname is an identity label,
+while DNS-SD supplies a separate `.local` endpoint. On multi-homed machines,
+set `SANDBOX_DISCOVERY_INTERFACE` to use the intended LAN for both the
+advertised address and multicast traffic. The Python implementation retains
+its existing address-selection behavior.
+
 The Python service can serve HTTPS directly when both TLS files are configured
 and the Harness host trusts the certificate. The Rust preview always advertises
 an HTTP listener endpoint and rejects those TLS settings. If a reverse proxy

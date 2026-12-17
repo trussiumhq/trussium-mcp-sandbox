@@ -103,6 +103,10 @@ Rust. Opt-in IPv4 mDNS/DNS-SD node advertising is implemented, but
 cross-platform and network interoperability still need validation. Discovery
 remains non-authoritative: Harness verifies a selected node using its bearer
 token, and manual endpoint entry remains available when multicast is blocked.
+The Rust preview selects private LAN addresses by enumerating local interfaces,
+so address selection does not depend on resolving the machine hostname through
+a DNS server. Set `SANDBOX_DISCOVERY_INTERFACE` on multi-homed hosts to choose
+the intended private IPv4 address.
 Rust serves HTTP only and its mDNS record currently advertises that HTTP
 listener. For HTTPS through a reverse proxy, manually connect to its HTTPS URL
 and ensure the Harness trusts the proxy certificate; mDNS does not yet carry

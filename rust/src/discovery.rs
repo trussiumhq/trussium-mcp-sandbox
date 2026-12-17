@@ -3,8 +3,10 @@
 use std::{
     collections::BTreeSet,
     env,
-    net::{IpAddr, Ipv4Addr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr},
 };
+
+use if_addrs::IfAddr;
 
 pub const SERVICE_TYPE: &str = "_trussium-mcp._tcp.local.";
 const ALLOWED_CAPABILITIES: &[&str] = &["mcp", "files", "browser", "desktop"];
@@ -367,22 +369,29 @@ impl LanAdvertiser {
 }
 
 fn resolve_addresses(interface: Option<Ipv4Addr>) -> Result<Vec<Ipv4Addr>, String> {
-    let mut addresses = if let Some(address) = interface {
-        vec![address]
-    } else {
-        (system_hostname().as_str(), 0)
-            .to_socket_addrs()
-            .map_err(|e| format!("Could not resolve local LAN addresses: {e}"))?
-            .filter_map(|socket| match socket.ip() {
-                std::net::IpAddr::V4(ip) => Some(ip),
-                _ => None,
-            })
-            .collect()
-    };
-    addresses.retain(|ip| is_private_lan(*ip));
-    addresses.sort_unstable();
-    addresses.dedup();
-    Ok(addresses)
+    let interfaces = if_addrs::get_if_addrs()
+        .map_err(|e| format!("Could not enumerate local network interfaces: {e}"))?;
+    let addresses = interfaces
+        .into_iter()
+        .filter_map(|interface| match interface.addr {
+            IfAddr::V4(address) => Some(address.ip),
+            IfAddr::V6(_) => None,
+        });
+    Ok(select_lan_addresses(interface, addresses))
+}
+
+fn select_lan_addresses(
+    interface: Option<Ipv4Addr>,
+    addresses: impl IntoIterator<Item = Ipv4Addr>,
+) -> Vec<Ipv4Addr> {
+    let mut selected: Vec<_> = addresses
+        .into_iter()
+        .filter(|address| is_private_lan(*address))
+        .filter(|address| interface.is_none_or(|wanted| *address == wanted))
+        .collect();
+    selected.sort_unstable();
+    selected.dedup();
+    selected
 }
 
 fn validate_node_id(value: &str) -> Result<(), String> {
@@ -578,6 +587,40 @@ mod tests {
         assert!(is_private_lan(Ipv4Addr::new(10, 2, 3, 4)));
         assert!(!is_private_lan(Ipv4Addr::new(169, 254, 1, 2)));
         assert!(!is_private_lan(Ipv4Addr::LOCALHOST));
+    }
+
+    #[test]
+    fn lan_addresses_are_selected_without_hostname_dns() {
+        assert_eq!(
+            select_lan_addresses(
+                None,
+                [
+                    Ipv4Addr::LOCALHOST,
+                    Ipv4Addr::new(192, 168, 2, 108),
+                    Ipv4Addr::new(10, 1, 2, 3),
+                    Ipv4Addr::new(8, 8, 8, 8),
+                    Ipv4Addr::new(192, 168, 2, 108),
+                ]
+            ),
+            [Ipv4Addr::new(10, 1, 2, 3), Ipv4Addr::new(192, 168, 2, 108)]
+        );
+        assert_eq!(
+            select_lan_addresses(
+                Some(Ipv4Addr::new(192, 168, 2, 108)),
+                [
+                    Ipv4Addr::new(192, 168, 2, 108),
+                    Ipv4Addr::new(192, 168, 2, 109)
+                ]
+            ),
+            [Ipv4Addr::new(192, 168, 2, 108)]
+        );
+        assert!(
+            select_lan_addresses(
+                Some(Ipv4Addr::new(192, 168, 2, 200)),
+                [Ipv4Addr::new(192, 168, 2, 108)]
+            )
+            .is_empty()
+        );
     }
 
     #[test]
