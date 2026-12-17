@@ -52,7 +52,9 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: python -m pip install --disable-pip-version-check -e ./trussium-agent-harness
+      # The Harness app registers its audio upload route at startup, which
+      # requires python-multipart even when audio transcription is not used.
+      - run: python -m pip install --disable-pip-version-check -e ./trussium-agent-harness python-multipart
       - name: Exercise Rust MCP through the Harness client
         env:
           TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
