@@ -87,11 +87,19 @@ TRUSSIUM_REQUIRE_LIVE_MDNS=1 \
   ../trussium-agent-harness/src
 ```
 
-This smoke test checks the shared client contract for the implemented subset;
-it is not a replacement for `tests/integration/test_two_node_fleet.py`. Full
-two-node parity remains blocked on Rust browser automation, WebSocket stream,
-runtime integration and cross-platform validation of mDNS/DNS-SD, plus
-credential rotation integration coverage.
+`harness_fail_closed_smoke.py` starts two Rust nodes through the Harness, rotates
+one node's bearer token, verifies the previous token is rejected and the saved
+registration reports `authentication_failed`, then stops that selected node and
+confirms a run fails with `fleet_node_offline` while the healthy peer is not
+used as a fallback. CI runs this smoke alongside the selected-node approval
+smoke. It covers token rotation and offline dispatch, but does not prove live
+mDNS or a gateway-disconnected Wi-Fi network.
+
+The discovery/approval smoke checks the shared client contract for the
+implemented subset; it is not a replacement for
+`tests/integration/test_two_node_fleet.py`. Full two-node parity remains blocked
+on Rust browser automation, WebSocket stream, runtime integration and
+cross-platform validation of mDNS/DNS-SD.
 
 ## Rollout gate
 

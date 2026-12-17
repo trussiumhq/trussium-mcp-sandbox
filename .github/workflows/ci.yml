@@ -67,6 +67,8 @@ jobs:
         env:
           TRUSSIUM_REQUIRE_LIVE_MDNS: "0"
         run: python rust/scripts/harness_two_node_discovery_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
+      - name: Exercise Rust token rotation and offline fail-closed behavior through Harness
+        run: python rust/scripts/harness_fail_closed_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
 
   quality:
     runs-on: ubuntu-latest
