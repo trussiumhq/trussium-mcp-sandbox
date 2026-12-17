@@ -29,6 +29,7 @@ from trussium_mcp_sandbox.mcp import create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
 logger = logging.getLogger(__name__)
+_DISCOVERY_REFRESH_INTERVAL_SECONDS = 30
 
 
 def create_app(
@@ -66,7 +67,11 @@ def create_app(
                     port=int(os.environ.get("PORT", "8080")), capabilities=capabilities
                 )
                 if advertiser is not None:
-                    advertiser.start()
+                    # zeroconf's synchronous API owns its own event loop and
+                    # waits for that loop during registration. Calling it from
+                    # this async lifespan can deadlock and raise
+                    # EventLoopBlocked, silently disabling discovery.
+                    await asyncio.to_thread(advertiser.start)
                     advertiser_started = True
             except (ImportError, OSError, RuntimeError, ValueError, ZeroconfError) as exc:
                 # Discovery is optional: blocked multicast or a bad discovery
@@ -74,17 +79,26 @@ def create_app(
                 logger.warning("LAN discovery is unavailable (%s)", type(exc).__name__)
                 if advertiser is not None:
                     try:
-                        advertiser.close()
+                        await asyncio.to_thread(advertiser.close)
                     except Exception:
                         logger.debug("Unable to clean up failed LAN advertiser", exc_info=True)
                 advertiser = None
 
+        refresh_stop = asyncio.Event()
+
         async def refresh_advertisement() -> None:
-            while True:
-                await asyncio.sleep(30)
+            while not refresh_stop.is_set():
+                try:
+                    await asyncio.wait_for(
+                        refresh_stop.wait(), timeout=_DISCOVERY_REFRESH_INTERVAL_SECONDS
+                    )
+                except TimeoutError:
+                    pass
+                if refresh_stop.is_set():
+                    return
                 if advertiser is not None and advertiser_started:
                     try:
-                        advertiser.refresh()
+                        await asyncio.to_thread(advertiser.refresh)
                     except (OSError, RuntimeError, ValueError, ZeroconfError) as exc:
                         logger.warning("LAN discovery refresh failed (%s)", type(exc).__name__)
 
@@ -93,14 +107,16 @@ def create_app(
             yield
         finally:
             if refresh_task is not None:
-                refresh_task.cancel()
+                # Let any synchronous refresh already running in a worker
+                # finish before unregistering and closing the Zeroconf client.
+                refresh_stop.set()
                 try:
                     await refresh_task
                 except asyncio.CancelledError:
                     pass
             if advertiser is not None:
                 try:
-                    advertiser.close()
+                    await asyncio.to_thread(advertiser.close)
                 except Exception:
                     logger.debug("Unable to close LAN discovery advertiser", exc_info=True)
             await browser_session.aclose()

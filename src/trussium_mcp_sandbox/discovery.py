@@ -149,10 +149,11 @@ class SandboxDiscoveryAdvertisement:
             server=server_name,
             addresses=addresses,
         )
-        if self.interface:
-            self._zeroconf = Zeroconf(interfaces=[self.interface], ip_version=IPVersion.V4Only)
-        else:
-            self._zeroconf = Zeroconf(ip_version=IPVersion.V4Only)
+        # Keep Zeroconf's multicast sockets on its normal all-interface setup.
+        # Binding the listener to one address can stop mDNS packets from being
+        # delivered on macOS/BSD. `self.interface` still scopes the address
+        # advertised in the SRV/A record through `_addresses()` above.
+        self._zeroconf = Zeroconf(ip_version=IPVersion.V4Only)
         try:
             self._zeroconf.register_service(self._service)
         except ZeroconfError:
