@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import ifaddr
 import pytest
 from fastapi.testclient import TestClient
 from zeroconf import ServiceInfo
@@ -48,7 +49,7 @@ def _configure_node(monkeypatch: Any, node_id: str = "studio-mac") -> None:
     monkeypatch.delenv("SANDBOX_TLS_KEYFILE", raising=False)
     _FakeZeroconf.instances.clear()
     monkeypatch.setattr(discovery, "Zeroconf", _FakeZeroconf)
-    monkeypatch.setattr(discovery.ifaddr, "get_adapters", lambda: [_adapter("192.168.1.42")])
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda: [_adapter("192.168.1.42")])
 
 
 def _adapter(*addresses: str) -> Any:
@@ -149,7 +150,7 @@ def test_address_changes_refresh_same_node_record(monkeypatch: Any) -> None:
     addresses = ["192.168.1.42"]
 
     monkeypatch.setattr(
-        discovery.ifaddr,
+        ifaddr,
         "get_adapters",
         lambda: [_adapter(addresses[0])],
     )
@@ -175,7 +176,7 @@ def test_address_loss_withdraws_and_recovery_reregisters_stable_service(monkeypa
     addresses = ["192.168.1.42"]
 
     monkeypatch.setattr(
-        discovery.ifaddr,
+        ifaddr,
         "get_adapters",
         lambda: [_adapter(addresses[0])] if addresses[0] else [],
     )
@@ -205,7 +206,7 @@ def test_advertisement_uses_enumerated_interfaces_without_dns(monkeypatch: Any) 
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
     monkeypatch.setattr(
-        discovery.ifaddr,
+        ifaddr,
         "get_adapters",
         lambda: [
             _adapter("127.0.0.1", "169.254.4.2", "192.168.1.42", "8.8.8.8"),
@@ -234,7 +235,7 @@ def test_advertisement_uses_enumerated_interfaces_without_dns(monkeypatch: Any) 
 def test_configured_interface_selects_only_that_enumerated_address(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.setattr(
-        discovery.ifaddr,
+        ifaddr,
         "get_adapters",
         lambda: [_adapter("192.168.1.42", "10.0.0.9")],
     )
@@ -248,7 +249,7 @@ def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
     monkeypatch.setattr(
-        discovery.ifaddr,
+        ifaddr,
         "get_adapters",
         lambda: [_adapter("192.168.1.42")],
     )
@@ -266,7 +267,7 @@ def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
 def test_no_private_lan_address_fails_advertisement_safely(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
-    monkeypatch.setattr(discovery.ifaddr, "get_adapters", lambda: [_adapter("127.0.0.1")])
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda: [_adapter("127.0.0.1")])
     advertiser = discovery.configured_advertiser()
     assert advertiser is not None
     with pytest.raises(OSError, match="No private LAN IPv4"):
