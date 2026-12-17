@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.10.1 (2026-12-17)
+
+### Bug Fixes
+
+- Use default interfaces for mdns advertising
+  ([#41](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/41),
+  [`d2b763f`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d2b763f3c863f631d0464c37592e0fa7f0aae029))
+
+### Testing
+
+- Fix zeroconf enum typing assertion
+  ([#41](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/41),
+  [`d2b763f`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d2b763f3c863f631d0464c37592e0fa7f0aae029))
+
+
 ## v0.10.0 (2026-12-17)
 
 ### Features
