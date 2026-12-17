@@ -21,8 +21,8 @@ export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_NODE_TAGS="linux"
 export SANDBOX_NODE_POLICY="ask-first"
 # Optional: advertise the node via mDNS/DNS-SD (disabled by default).
-export SANDBOX_DISCOVERY_ENABLED=true
-export SANDBOX_DISCOVERY_HOSTNAME="worker-1" # defaults to the system hostname
+export SANDBOX_MDNS_ENABLED=true
+export SANDBOX_MDNS_HOSTNAME="worker-1" # defaults to the system hostname
 # Optional: select one private LAN interface on multi-homed computers.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 trussium-mcp-sandbox
@@ -54,6 +54,71 @@ Use a private network or authenticated VPN/tailnet; do not expose the Sandbox
 port directly to the public internet. Disconnecting a node in the Harness does
 not revoke its credential; rotate `SANDBOX_NODE_TOKEN` on the Sandbox and update
 the Harness registration to revoke/replace access.
+
+## Optional local-network discovery
+
+mDNS/DNS-SD advertising is disabled by default. To advertise a node on the same
+local link as the Harness, set `SANDBOX_MDNS_ENABLED=true`; keep the stable
+`SANDBOX_NODE_ID` and a node bearer token configured. The service type is
+`_trussium-mcp._tcp.local.`. The record contains only node ID, hostname, HTTP or
+HTTPS scheme, port, and capability hints. The Harness displays the hostname and
+stable ID so duplicate hostnames remain distinguishable. It asks the user to
+select a discovered node, then checks `/node/info` using that node's bearer
+token and verifies the authenticated node ID and hostname before saving it.
+Discovery never selects a run target or grants tool permissions.
+
+Use `SANDBOX_MDNS_HOSTNAME` to choose the host label advertised and returned by
+authenticated `/node/info`; otherwise the system hostname is used. Configure
+`SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` to make the actual Sandbox
+listener serve HTTPS; mDNS reflects this listener configuration automatically.
+The certificate must be trusted by the Harness and match the advertised
+hostname. `SANDBOX_DISCOVERY_INTERFACE` can scope advertising to one local IPv4
+address (not an interface name). Address records refresh every 30 seconds
+without changing the stable node ID. A host
+must have the node ID and token configured; an unauthenticated Sandbox does not
+advertise.
+
+mDNS uses local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251). It needs no
+internet gateway, cloud account, DNS server, or broad subnet scan. It normally
+does not cross routers or VLANs. Wi-Fi client isolation, multicast filtering,
+firewalls, VPN topology, container bridge networking, and Kubernetes pod
+networking can prevent announcements from reaching the Harness; those setups
+are not verified by this feature. Keep the Sandbox TCP listener reachable from
+the Harness on the configured port (8080 by default).
+
+Allow the Sandbox process and local-link UDP 5353 through the host firewall.
+Also allow inbound TCP on the configured Sandbox port, restricted to the
+trusted LAN where possible:
+
+- **macOS:** In System Settings → Network → Firewall → Options, allow incoming
+  connections for the Python/Trussium Sandbox process. Keep local-network
+  multicast enabled.
+- **Windows:** In an elevated PowerShell, replace `192.168.1.0/24` with the
+  trusted LAN CIDR and `8080` with the configured port:
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "Trussium Sandbox mDNS" -Direction Inbound -Protocol UDP -LocalPort 5353 -RemoteAddress 192.168.1.0/24 -Action Allow
+  New-NetFirewallRule -DisplayName "Trussium Sandbox" -Direction Inbound -Protocol TCP -LocalPort 8080 -RemoteAddress 192.168.1.0/24 -Action Allow
+  ```
+
+- **Linux with UFW:** Replace the CIDR and port as above:
+
+  ```bash
+  sudo ufw allow from 192.168.1.0/24 to any port 5353 proto udp
+  sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp
+  ```
+
+For firewalld, add equivalent UDP 5353 and TCP listener rules in the active
+trusted zone, limited to the LAN. The Harness host also needs outbound and
+inbound local-link UDP 5353 for mDNS browsing/replies.
+
+Discovery records are unauthenticated hints, not proof of identity. Never put
+secrets, workspace paths, or allowlists in mDNS. Plain HTTP exposes credentials
+and tool traffic to anyone who can observe the LAN; the Harness requires an
+explicit acknowledgement before sending credentials over HTTP. Use a trusted
+HTTPS certificate for protected transport. If discovery is blocked, enter the
+endpoint manually in Fleet Settings; manual connection still authenticates the
+node before saving.
 
 ## Fleet approval preview
 

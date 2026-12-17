@@ -18,12 +18,8 @@ def test_node_info_and_metrics(tmp_path: Path, monkeypatch: Any) -> None:
     client = TestClient(app)
 
     info_res = client.get("/node/info")
-    assert info_res.status_code == 200
-    data = info_res.json()
-    assert data["node_id"] == "gpu-workstation-1"
-    assert data["tags"] == ["gpu", "linux"]
-    assert data["policy"] == "ask-first"
-    assert data["cpu_count"] >= 1
+    assert info_res.status_code == 503
+    assert "authentication is not configured" in info_res.json()["detail"]
 
     metrics_res = client.get("/metrics")
     assert metrics_res.status_code == 200
@@ -55,7 +51,19 @@ def test_node_info_exposes_capabilities_without_workspace_path(
     assert response.status_code == 200
     data = response.json()
     assert data["capabilities"] == ["files", "browser", "desktop"]
+    assert data["hostname"]
     assert "workspace_root" not in data
+
+
+def test_node_info_uses_discovery_hostname_when_configured(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
+    monkeypatch.setenv("SANDBOX_MDNS_HOSTNAME", "sandbox-host.local")
+    client = TestClient(create_app(workspace_root=tmp_path))
+    response = client.get("/node/info", headers={"Authorization": "Bearer secret-node-token"})
+    assert response.status_code == 200
+    assert response.json()["hostname"] == "sandbox-host.local"
 
 
 def test_node_tool_allowlist_is_enforced_and_reported(tmp_path: Path, monkeypatch: Any) -> None:
