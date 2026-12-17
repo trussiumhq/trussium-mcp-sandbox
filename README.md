@@ -44,7 +44,7 @@ For a single local Sandbox, set the Harness MCP endpoint to
 For remote computer use, run one Sandbox per computer, give each node a unique
 ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`. The
 Sandbox can optionally advertise its hostname on the local link with mDNS/DNS-SD
-when `SANDBOX_DISCOVERY_ENABLED=true`; the Harness still requires an explicit
+when `SANDBOX_MDNS_ENABLED=true`; the Harness still requires an explicit
 user connect and authenticated node verification. Manual endpoint entry remains
 available. Discovery does not require internet access and does not authorize a
 node. The Harness owns node registration, run targeting, and dispatch; the
@@ -102,8 +102,8 @@ export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
 # Optional: advertise this node over the local Wi-Fi/LAN (off by default).
-export SANDBOX_DISCOVERY_ENABLED=true
-export SANDBOX_DISCOVERY_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
+export SANDBOX_MDNS_ENABLED=true
+export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
 # Optional on multi-network hosts: bind discovery to the LAN interface address.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
 trussium-mcp-sandbox
@@ -116,24 +116,30 @@ node health and MCP calls; removing the node from the hub is not a substitute
 for rotating the token on this sandbox. Keep the service on a private network or
 authenticated VPN and protect `/metrics` with network policy when exposed.
 
-Discovery advertises only the stable node ID, hostname, port, transport scheme,
-and capability hints. It never advertises tokens, approval secrets, or workspace
-paths. These mDNS records are unauthenticated and can be spoofed; the Harness
-must authenticate the selected endpoint and compare its reported node ID and
-hostname before saving credentials. The Sandbox and Harness must be on the same
-local link. The access point must pass multicast and allow peer-to-peer traffic.
-Allow UDP 5353 for mDNS and the configured Sandbox TCP port between the two
-computers; do not open either service to the public internet.
+### Optional LAN discovery
 
-Use HTTPS on a LAN when you can. Install a certificate and its issuing CA on the
-Sandbox and Harness computers, with a certificate name matching the advertised
-`.local` hostname, then set both `SANDBOX_TLS_CERTFILE` and
-`SANDBOX_TLS_KEYFILE`; for example, use port `8443` by setting `PORT=8443`.
-The Harness advertises and uses HTTPS for that node. Without TLS, the bearer
-token and tool traffic use plaintext HTTP and can be observed by other devices
-on the Wi-Fi. A spoofed discovery record can capture the bearer token before
-identity verification; the Harness requires an explicit acknowledgement before
-sending credentials to a discovered HTTP endpoint. Prefer trusted HTTPS; use
-HTTP only on a trusted private LAN.
-See [Fleet node setup](docs/FLEET_SETUP.md) for the full network and credential
-procedure.
+The Sandbox can advertise itself over mDNS/DNS-SD for Harness Fleet discovery.
+It is disabled by default. Set `SANDBOX_MDNS_ENABLED=true` (or the legacy
+`SANDBOX_DISCOVERY_ENABLED=true`) to advertise the `_trussium-mcp._tcp.local.`
+service. Records contain only the stable node ID, hostname, scheme, port, and
+capability hints. They never include tokens, approval secrets, workspace paths,
+or allowlists. Discovery does not authenticate or authorize a node: the Harness
+must explicitly connect and authenticate `/node/info` and MCP requests using
+the node credential.
+
+`SANDBOX_MDNS_HOSTNAME` selects the advertised hostname (default: system
+hostname); `SANDBOX_DISCOVERY_HOSTNAME` is retained as an alias. Set
+`SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP on multi-homed hosts; do not
+use an interface name. Addresses are refreshed every 30 seconds without
+changing the node ID. The HTTPS scheme is advertised only when both
+`SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
+Sandbox listener.
+
+Allow local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251) and the Sandbox
+listener port through the host firewall. mDNS is link-local; routers/VLANs,
+Wi-Fi client isolation, multicast filtering, and host firewalls can block it.
+Discovery needs no internet gateway, cloud account, or DNS server. Without TLS,
+credentials and tool traffic travel over plaintext HTTP; a spoofed record can
+capture the token before identity verification. Use HTTP only on a trusted LAN
+and acknowledge this risk in the Harness. See [Fleet node setup](docs/FLEET_SETUP.md)
+for OS-specific firewall guidance and manual connection fallback.

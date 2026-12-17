@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
+import logging
 import os
 import platform
 import shutil
@@ -14,6 +16,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, Header, HTTPException, Response, WebSocket, WebSocketDisconnect
+from zeroconf import Error as ZeroconfError
 
 from trussium_mcp_sandbox.approval import ApprovalVerifier
 from trussium_mcp_sandbox.browser import BrowserSession, PlaywrightBrowserSession
@@ -21,6 +24,8 @@ from trussium_mcp_sandbox.desktop import DesktopSession, create_desktop_session
 from trussium_mcp_sandbox.discovery import configured_advertiser
 from trussium_mcp_sandbox.mcp import create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -42,25 +47,59 @@ def create_app(
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         advertiser = None
         discovery_enabled = os.environ.get(
-            "SANDBOX_DISCOVERY_ENABLED", "false"
+            "SANDBOX_MDNS_ENABLED",
+            os.environ.get("SANDBOX_DISCOVERY_ENABLED", "false"),
         ).strip().lower() in {"1", "true", "yes", "on"}
+        advertiser_started = False
         if discovery_enabled:
-            desktop_enabled = os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
-            capabilities = ["files", "browser"]
-            if desktop_enabled:
-                capabilities.append("desktop")
-            advertiser = configured_advertiser(
-                port=int(os.environ.get("PORT", "8080")), capabilities=capabilities
-            )
+            try:
+                desktop_enabled = (
+                    os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
+                )
+                capabilities = ["mcp", "files", "browser"]
+                if desktop_enabled:
+                    capabilities.append("desktop")
+                advertiser = configured_advertiser(
+                    port=int(os.environ.get("PORT", "8080")), capabilities=capabilities
+                )
+                if advertiser is not None:
+                    advertiser.start()
+                    advertiser_started = True
+            except (ImportError, OSError, RuntimeError, ValueError, ZeroconfError) as exc:
+                # Discovery is optional: blocked multicast or a bad discovery
+                # configuration must not disable a usable local Sandbox.
+                logger.warning("LAN discovery is unavailable (%s)", type(exc).__name__)
+                if advertiser is not None:
+                    try:
+                        advertiser.close()
+                    except Exception:
+                        logger.debug("Unable to clean up failed LAN advertiser", exc_info=True)
+                advertiser = None
+
+        async def refresh_advertisement() -> None:
+            while True:
+                await asyncio.sleep(30)
+                if advertiser is not None and advertiser_started:
+                    try:
+                        advertiser.refresh()
+                    except (OSError, RuntimeError, ValueError, ZeroconfError) as exc:
+                        logger.warning("LAN discovery refresh failed (%s)", type(exc).__name__)
+
+        refresh_task = asyncio.create_task(refresh_advertisement()) if advertiser_started else None
         try:
-            if advertiser is not None:
-                # Discovery is opt-in. Invalid identity/auth configuration should
-                # fail startup rather than quietly advertise a node without auth.
-                advertiser.start()
             yield
         finally:
+            if refresh_task is not None:
+                refresh_task.cancel()
+                try:
+                    await refresh_task
+                except asyncio.CancelledError:
+                    pass
             if advertiser is not None:
-                advertiser.close()
+                try:
+                    advertiser.close()
+                except Exception:
+                    logger.debug("Unable to close LAN discovery advertiser", exc_info=True)
             await browser_session.aclose()
 
     app = FastAPI(title="Trussium MCP Sandbox", version="0.1.0", lifespan=lifespan)
@@ -144,6 +183,10 @@ def create_app(
 
     @app.get("/node/info")
     async def node_info(authorization: str | None = Header(default=None)) -> dict[str, object]:
+        if os.environ.get("SANDBOX_NODE_ID") and not node_token:
+            raise HTTPException(
+                status_code=503, detail="Fleet node authentication is not configured"
+            )
         if node_token:
             bearer = (
                 authorization.removeprefix("Bearer ").strip()
@@ -158,7 +201,10 @@ def create_app(
         raw_tags = os.environ.get("SANDBOX_NODE_TAGS", "")
         tags = [t.strip() for t in raw_tags.split(",") if t.strip()]
         advertised_hostname = (
-            os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname())
+            os.environ.get(
+                "SANDBOX_MDNS_HOSTNAME",
+                os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname()),
+            )
             .strip()
             .rstrip(".")
             .lower()

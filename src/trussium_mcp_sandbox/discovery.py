@@ -1,134 +1,171 @@
-"""Optional mDNS/DNS-SD advertisement for explicitly configured fleet nodes."""
+"""Opt-in mDNS/DNS-SD advertising for authenticated Sandbox fleet nodes."""
 
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
 import re
 import socket
+from typing import Any, cast
 
-from zeroconf import ServiceInfo, Zeroconf
+from zeroconf import Error as ZeroconfError
+from zeroconf import IPVersion, ServiceInfo, Zeroconf
 
 SERVICE_TYPE = "_trussium-mcp._tcp.local."
 _DNS_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
+_ALLOWED_CAPABILITIES = frozenset({"mcp", "files", "browser", "desktop"})
 
 
-def _lan_addresses(interface: str = "") -> list[str]:
-    """Return usable private addresses to publish in the service's A/AAAA records."""
-    candidates: list[str] = []
+def _lan_addresses(interface: str = "") -> list[bytes]:
+    """Return private, non-loopback IPv4 addresses for local-link discovery."""
+    candidates: set[str] = set()
     if interface:
-        candidates.append(str(ipaddress.ip_address(interface)))
+        candidates.add(interface)
     else:
         try:
-            for family, _socktype, _protocol, _canonical, sockaddr in socket.getaddrinfo(
-                socket.gethostname(), None, type=socket.SOCK_STREAM
-            ):
-                if family in {socket.AF_INET, socket.AF_INET6}:
-                    candidates.append(str(sockaddr[0]).split("%", 1)[0])
+            candidates.update(
+                str(sockaddr[0])
+                for family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(
+                    socket.gethostname(), None, socket.AF_INET, socket.SOCK_DGRAM
+                )
+                if family == socket.AF_INET
+            )
         except OSError:
-            pass
+            return []
 
-    addresses = []
-    for candidate in candidates:
+    result: list[bytes] = []
+    for candidate in sorted(candidates):
         try:
-            address = ipaddress.ip_address(candidate)
-        except ValueError:
+            address = ipaddress.IPv4Address(candidate)
+        except ipaddress.AddressValueError:
             continue
-        if address.is_private and not (
-            address.is_loopback
-            or address.is_link_local
-            or address.is_multicast
-            or address.is_unspecified
+        if (
+            address.is_private
+            and not address.is_loopback
+            and not address.is_link_local
+            and not address.is_multicast
+            and not address.is_unspecified
         ):
-            addresses.append(str(address))
-    return sorted(set(addresses))
+            result.append(address.packed)
+    return result
 
 
-def discovery_enabled() -> bool:
-    return os.environ.get("SANDBOX_DISCOVERY_ENABLED", "false").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+def _enabled() -> bool:
+    value = os.environ.get("SANDBOX_MDNS_ENABLED")
+    if value is None:
+        value = os.environ.get("SANDBOX_DISCOVERY_ENABLED", "false")
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _hostname() -> str:
+    value = (
+        os.environ.get(
+            "SANDBOX_MDNS_HOSTNAME",
+            os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname()),
+        )
+        .strip()
+        .rstrip(".")
+    )
+    try:
+        ascii_host = value.encode("idna").decode("ascii").lower()
+    except UnicodeError as exc:
+        raise ValueError("SANDBOX_MDNS_HOSTNAME must be a valid .local hostname") from exc
+    if not ascii_host.endswith(".local"):
+        ascii_host = f"{ascii_host}.local"
+    labels = ascii_host.removesuffix(".local").split(".")
+    if not labels or any(not _DNS_LABEL.fullmatch(label) for label in labels):
+        raise ValueError("SANDBOX_MDNS_HOSTNAME must contain valid DNS labels")
+    return ascii_host
 
 
 class SandboxDiscoveryAdvertisement:
-    """Advertise non-secret node metadata; never grants trust or access."""
+    """Advertise non-secret hints; an advertisement never grants node trust."""
 
     def __init__(self, *, port: int, capabilities: list[str]) -> None:
         self.node_id = os.environ.get("SANDBOX_NODE_ID", "").strip()
-        self.host = (
-            os.environ.get("SANDBOX_DISCOVERY_HOSTNAME", socket.gethostname()).strip().rstrip(".")
-        )
-        self.port = port
-        self.capabilities = sorted(set(capabilities))
+        self.host = _hostname()
+        self.port = int(port)
+        self.capabilities = sorted(set(capabilities) & _ALLOWED_CAPABILITIES)
         self.interface = os.environ.get("SANDBOX_DISCOVERY_INTERFACE", "").strip()
-        self._zeroconf: Zeroconf | None = None
+        self._zeroconf: Any = None
         self._service: ServiceInfo | None = None
 
+    def _addresses(self) -> list[bytes]:
+        return _lan_addresses(self.interface)
+
     def start(self) -> None:
-        if not self.node_id:
-            raise ValueError("SANDBOX_NODE_ID is required when LAN discovery is enabled")
+        if not self.node_id or not self.node_id.isprintable() or len(self.node_id.encode()) > 128:
+            raise ValueError(
+                "SANDBOX_NODE_ID must be a stable printable value of at most 128 bytes"
+            )
         if not (os.environ.get("SANDBOX_NODE_TOKEN") or os.environ.get("MCP_SANDBOX_TOKEN")):
             raise ValueError("A node bearer token is required when LAN discovery is enabled")
-        if not self.host:
-            raise ValueError("SANDBOX_DISCOVERY_HOSTNAME must not be empty")
+        if not 1 <= self.port <= 65535:
+            raise ValueError("Sandbox discovery port must be between 1 and 65535")
         if bool(os.environ.get("SANDBOX_TLS_CERTFILE")) != bool(
             os.environ.get("SANDBOX_TLS_KEYFILE")
         ):
             raise ValueError("Set both SANDBOX_TLS_CERTFILE and SANDBOX_TLS_KEYFILE for HTTPS")
-        interfaces = None
         if self.interface:
-            parsed_interface = ipaddress.ip_address(self.interface)
-            if (
-                parsed_interface.is_loopback
-                or parsed_interface.is_link_local
-                or not parsed_interface.is_private
-            ):
-                raise ValueError("SANDBOX_DISCOVERY_INTERFACE must be a private LAN IP address")
-            interfaces = [str(parsed_interface)]
-        if not _DNS_LABEL.fullmatch(self.node_id):
-            raise ValueError("SANDBOX_NODE_ID must be a valid single DNS label of at most 63 bytes")
-
-        hostname = self.host if self.host.endswith(".local") else f"{self.host}.local"
-        labels = hostname.removesuffix(".local").split(".")
-        if not labels or any(not _DNS_LABEL.fullmatch(label) for label in labels):
-            raise ValueError(
-                "SANDBOX_DISCOVERY_HOSTNAME must contain valid DNS labels and end in .local"
-            )
-        addresses = _lan_addresses(self.interface)
+            try:
+                address = ipaddress.IPv4Address(self.interface)
+            except ipaddress.AddressValueError as exc:
+                raise ValueError(
+                    "SANDBOX_DISCOVERY_INTERFACE must be a private IPv4 address, not an interface name"
+                ) from exc
+            if not address.is_private or address.is_loopback or address.is_link_local:
+                raise ValueError("SANDBOX_DISCOVERY_INTERFACE must be a private LAN IPv4 address")
+        addresses = self._addresses()
         if not addresses:
-            raise ValueError(
-                "No private LAN address is available for discovery; set SANDBOX_DISCOVERY_INTERFACE"
+            raise OSError(
+                "No private LAN IPv4 address is available; set SANDBOX_DISCOVERY_INTERFACE"
             )
-        name = f"{self.node_id}.{SERVICE_TYPE}"
+
+        identity_suffix = hashlib.sha256(self.node_id.encode("utf-8")).hexdigest()[:10]
+        host_label = self.host.removesuffix(".local").split(".", 1)[0][:50]
+        server_name = f"{host_label}-{identity_suffix}.local."
+        scheme = (
+            "https"
+            if os.environ.get("SANDBOX_TLS_CERTFILE") and os.environ.get("SANDBOX_TLS_KEYFILE")
+            else "http"
+        )
         self._service = ServiceInfo(
             SERVICE_TYPE,
-            name,
+            f"Trussium-{identity_suffix}.{SERVICE_TYPE}",
             port=self.port,
             properties={
-                "version": b"1",
-                "node_id": self.node_id.encode("utf-8"),
-                "capabilities": ",".join(self.capabilities).encode("utf-8"),
-                "scheme": (
-                    b"https"
-                    if os.environ.get("SANDBOX_TLS_CERTFILE")
-                    and os.environ.get("SANDBOX_TLS_KEYFILE")
-                    else b"http"
-                ),
+                b"version": b"1",
+                b"node_id": self.node_id.encode("utf-8"),
+                b"hostname": self.host.encode("ascii"),
+                b"capabilities": ",".join(self.capabilities).encode("ascii"),
+                b"scheme": scheme.encode("ascii"),
             },
-            server=f"{hostname}.",
+            server=server_name,
             addresses=addresses,
         )
-        self._zeroconf = Zeroconf(interfaces=interfaces) if interfaces else Zeroconf()
+        interfaces = [self.interface] if self.interface else None
+        self._zeroconf = Zeroconf(interfaces=cast(Any, interfaces), ip_version=IPVersion.V4Only)
         try:
             self._zeroconf.register_service(self._service)
-        except Exception:
+        except ZeroconfError:
             self._zeroconf.close()
             self._zeroconf = None
             self._service = None
             raise
+
+    def refresh(self) -> bool:
+        """Publish current LAN addresses while preserving the stable node ID."""
+        if self._zeroconf is None or self._service is None:
+            return False
+        addresses = self._addresses()
+        if not addresses:
+            return False
+        if addresses == self._service.addresses:
+            return False
+        self._service.addresses = addresses
+        self._zeroconf.update_service(self._service)
+        return True
 
     def close(self) -> None:
         if self._zeroconf is None:
@@ -143,9 +180,12 @@ class SandboxDiscoveryAdvertisement:
 
 
 def configured_advertiser(
-    *, port: int, capabilities: list[str]
+    *, port: int = 8080, capabilities: list[str] | None = None
 ) -> SandboxDiscoveryAdvertisement | None:
-    """Return an advertiser only when explicitly enabled for a named node."""
-    if not discovery_enabled():
+    """Return an advertiser only when explicitly enabled; default stays off."""
+    if not _enabled():
         return None
-    return SandboxDiscoveryAdvertisement(port=port, capabilities=capabilities)
+    return SandboxDiscoveryAdvertisement(
+        port=port,
+        capabilities=capabilities or ["mcp", "files", "browser"],
+    )
