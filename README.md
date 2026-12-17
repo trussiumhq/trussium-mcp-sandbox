@@ -98,8 +98,10 @@ An incremental Rust implementation is being developed in [`rust/`](rust/). It
 currently covers the health, node metadata, Prometheus metrics, JSON-RPC
 `ping`/`tools/list`/`tools/call`, and workspace file/shell tools. It is **not
 yet feature-equivalent** with the Python service: browser automation, the
-browser WebSocket stream, native desktop control, and mDNS/DNS-SD advertising
-are not implemented in Rust. Keep using the Python service for those features.
+browser WebSocket stream, and native desktop control are not implemented in
+Rust. Opt-in mDNS/DNS-SD node advertising is available, but end-to-end
+multi-device discovery parity still needs validation. Keep using the Python
+service for browser and desktop features.
 The Docker/Kubernetes and release defaults remain Python until the full
 Harness integration suite passes against Rust.
 
@@ -157,7 +159,9 @@ Set
 use an interface name. Addresses are refreshed every 30 seconds without
 changing the node ID. The HTTPS scheme is advertised only when both
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
-Sandbox listener.
+Python Sandbox listener. The Rust preview does not support native TLS and
+rejects those variables; terminate TLS at a trusted reverse proxy or continue
+using the Python service when direct TLS is required.
 
 Allow local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251) and the Sandbox
 listener port through the host firewall. mDNS is link-local; routers/VLANs,

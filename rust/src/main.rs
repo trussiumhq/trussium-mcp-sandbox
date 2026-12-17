@@ -32,8 +32,10 @@ use sysinfo::{DiskRefreshKind, Disks, System};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
-    time::{Duration, timeout},
+    time::{Duration, interval, timeout},
 };
+
+mod discovery;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_FILE_BYTES: usize = 1_048_576;
@@ -74,6 +76,10 @@ fn empty_params() -> Value {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::var_os("SANDBOX_TLS_CERTFILE").is_some() || env::var_os("SANDBOX_TLS_KEYFILE").is_some()
+    {
+        return Err("The Rust preview does not support SANDBOX_TLS_*; terminate TLS at a trusted reverse proxy or use the Python service".into());
+    }
     let root = env::var_os("WORKSPACE_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -119,7 +125,55 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
     let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
-    axum::serve(listener, app).await?;
+    let port_number = port.parse::<u16>()?;
+    let mut advertiser = match discovery::LanAdvertiser::from_env(port_number, &["mcp", "files"]) {
+        Ok(Some(mut advertiser)) => match advertiser.start() {
+            Ok(()) => Some(advertiser),
+            Err(error) => {
+                eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
+                advertiser.close();
+                None
+            }
+        },
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!(
+                "LAN discovery configuration invalid ({error}); continuing without discovery"
+            );
+            None
+        }
+    };
+
+    let (shutdown_discovery, mut discovery_shutdown) = tokio::sync::oneshot::channel();
+    let discovery_task = advertiser.take().map(|mut advertiser| {
+        tokio::spawn(async move {
+            let mut refresh = interval(Duration::from_secs(30));
+            loop {
+                tokio::select! {
+                    _ = refresh.tick() => {
+                        if let Err(error) = advertiser.refresh() {
+                            eprintln!("LAN discovery refresh failed ({error})");
+                        }
+                    }
+                    _ = &mut discovery_shutdown => {
+                        advertiser.close();
+                        break;
+                    }
+                }
+            }
+        })
+    });
+
+    let serve_result = axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await;
+    let _ = shutdown_discovery.send(());
+    if let Some(task) = discovery_task {
+        let _ = task.await;
+    }
+    serve_result?;
     Ok(())
 }
 
@@ -230,7 +284,11 @@ async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> R
     };
     let request: McpRequest = match serde_json::from_slice::<McpRequest>(&body) {
         Ok(value)
-            if value.jsonrpc == "2.0" && !value.method.is_empty() && value.method.len() <= 64 =>
+            if value.jsonrpc == "2.0"
+                && valid_request_id(&value.id)
+                && value.params.is_object()
+                && !value.method.is_empty()
+                && value.method.len() <= 64 =>
         {
             value
         }
@@ -840,6 +898,13 @@ fn relative_path(path: &str) -> Result<PathBuf, String> {
 fn rpc_result(id: Value, result: Value) -> Response {
     Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
 }
+fn valid_request_id(id: &Value) -> bool {
+    match id {
+        Value::Null | Value::String(_) => true,
+        Value::Number(number) => number.as_i64().is_some() || number.as_u64().is_some(),
+        _ => false,
+    }
+}
 fn rpc_error(id: Value, code: i64, message: &str, status: StatusCode) -> Response {
     (
         status,
@@ -955,6 +1020,8 @@ fn python_os_name() -> &'static str {
 fn python_arch_name() -> &'static str {
     match (env::consts::OS, env::consts::ARCH) {
         ("macos", "aarch64") => "arm64",
+        ("windows", "x86_64") => "AMD64",
+        ("windows", "aarch64") => "ARM64",
         (_, arch) => arch,
     }
 }
@@ -1158,5 +1225,48 @@ mod tests {
         )
         .await;
         assert_eq!(result["error"]["code"], -32602);
+    }
+
+    #[tokio::test]
+    async fn invalid_json_rpc_id_and_params_are_rejected() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("secret"), false));
+        let (status, invalid_id) = request(
+            app.clone(),
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":true,"method":"ping","params":{}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid_id["error"]["code"], -32600);
+
+        let (status, invalid_params) = request(
+            app,
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":1,"method":"ping","params":[]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(invalid_params["error"]["code"], -32600);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn workspace_symlink_cannot_read_outside_root() {
+        let root = tempdir().unwrap();
+        let outside = tempdir().unwrap();
+        fs::write(outside.path().join("secret.txt"), "outside secret").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("outside-link")).unwrap();
+        let (status, result) = request(
+            router(state(root.path(), Some("secret"), false)),
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"outside-link/secret.txt"}}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["result"]["isError"], true);
     }
 }
