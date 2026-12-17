@@ -1,0 +1,1162 @@
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use ambient_authority::ambient_authority;
+use axum::{
+    Json, Router,
+    body::{Body, to_bytes},
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
+use hmac::{Hmac, Mac};
+use rusqlite::{Connection, TransactionBehavior, params};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use sysinfo::{DiskRefreshKind, Disks, System};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt},
+    process::Command,
+    time::{Duration, timeout},
+};
+
+const MAX_REQUEST_BYTES: usize = 1_048_576;
+const MAX_FILE_BYTES: usize = 1_048_576;
+const MAX_OUTPUT_BYTES: usize = 32_768;
+const MAX_SEARCH_MATCHES: usize = 100;
+const MAX_APPROVAL_TTL: u64 = 60;
+const DEFAULT_NODE_TOOLS: &[&str] = &["read_file", "search_files"];
+
+type HmacSha256 = Hmac<Sha256>;
+
+#[derive(Clone)]
+struct AppState {
+    root_path: PathBuf,
+    workspace: Arc<Dir>,
+    token: Option<String>,
+    platform_auth: bool,
+    node_id: String,
+    approval_secret: Option<String>,
+    approval_state_path: PathBuf,
+    allowed_tools: Option<BTreeSet<String>>,
+    fleet_mode: bool,
+    node_info_requests: Arc<AtomicU64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McpRequest {
+    jsonrpc: String,
+    id: Value,
+    method: String,
+    #[serde(default = "empty_params")]
+    params: Value,
+}
+
+fn empty_params() -> Value {
+    json!({})
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = env::var_os("WORKSPACE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = fs::canonicalize(root)?;
+    let workspace = Dir::open_ambient_dir(&root, ambient_authority())?;
+    let node_id = env::var("SANDBOX_NODE_ID").unwrap_or_else(|_| hostname());
+    let token = env::var("SANDBOX_NODE_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env::var("MCP_SANDBOX_TOKEN").ok().filter(|s| !s.is_empty()));
+    let fleet_mode = env::var_os("SANDBOX_NODE_ID").is_some();
+    let allowed_tools = configured_tools(fleet_mode);
+    let approval_state_path = env::var_os("SANDBOX_APPROVAL_STATE_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".local/share/trussium-mcp-sandbox/approval-nonces.sqlite3")
+        });
+    let approval_secret = env::var("SANDBOX_FLEET_APPROVAL_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty());
+    if let (true, Some(secret)) = (fleet_mode, approval_secret.as_deref()) {
+        if secret.len() < 32 {
+            return Err("fleet approval secret must be at least 32 bytes".into());
+        }
+        initialize_approval_store(&approval_state_path)?;
+    }
+    let state = AppState {
+        root_path: root,
+        workspace: Arc::new(workspace),
+        token,
+        platform_auth: env_bool("CLOUD_RUN_IAM_AUTH"),
+        node_id,
+        approval_secret,
+        approval_state_path,
+        allowed_tools,
+        fleet_mode,
+        node_info_requests: Arc::new(AtomicU64::new(0)),
+    };
+    let app = router(state);
+    let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
+    let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
+    let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+fn router(state: AppState) -> Router {
+    Router::new()
+        .route("/health/live", get(health_live))
+        .route("/node/info", get(node_info))
+        .route("/metrics", get(metrics))
+        .route("/v1/mcp", post(mcp))
+        .with_state(state)
+}
+
+async fn health_live() -> Json<Value> {
+    Json(json!({"status":"ok"}))
+}
+
+async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.fleet_mode && state.token.is_none() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Fleet node authentication is not configured"})),
+        )
+            .into_response();
+    }
+    if state.token.is_some() && !authorized(&headers, state.token.as_deref(), state.platform_auth) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail":"Unauthorized node token"})),
+        )
+            .into_response();
+    }
+    state.node_info_requests.fetch_add(1, Ordering::Relaxed);
+    let cpus = std::thread::available_parallelism()
+        .map(|count| count.get())
+        .unwrap_or(1);
+    let mut system = System::new();
+    system.refresh_memory();
+    let load = System::load_average().one;
+    let disk_free = disk_free_for(&state.root_path);
+    let tags: Vec<String> = env::var("SANDBOX_NODE_TAGS")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    let hostname = configured_discovery_hostname();
+    let allowed: Vec<String> = state
+        .allowed_tools
+        .as_ref()
+        .map(|s| s.iter().cloned().collect())
+        .unwrap_or_else(|| vec!["all".into()]);
+    Json(json!({
+        "node_id": state.node_id,
+        "hostname": hostname,
+        "os": python_os_name(),
+        "arch": python_arch_name(),
+        "cpu_count": cpus,
+        "memory_total_bytes": system.total_memory(),
+        "memory_used_bytes": system.used_memory(),
+        "load_1m": (load * 1000.0).round() / 1000.0,
+        "disk_free_bytes": disk_free,
+        "gpu_name": detect_nvidia_gpu().await,
+        "tags": tags,
+        "policy": env::var("SANDBOX_NODE_POLICY").unwrap_or_else(|_| "ask-first".into()),
+        "capabilities": ["files"],
+        "allowed_tools": allowed
+    }))
+    .into_response()
+}
+
+async fn metrics(State(state): State<AppState>) -> Response {
+    let node = prometheus_escape(&state.node_id);
+    let load = System::load_average().one;
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1);
+    let mut system = System::new();
+    system.refresh_memory();
+    let disk = disk_free_for(&state.root_path);
+    let body = format!(
+        "# HELP trussium_sandbox_up Sandbox node availability (1 = up).\n# TYPE trussium_sandbox_up gauge\ntrussium_sandbox_up{{node_id=\"{node}\"}} 1\n# HELP trussium_sandbox_cpu_count Logical CPU count.\n# TYPE trussium_sandbox_cpu_count gauge\ntrussium_sandbox_cpu_count{{node_id=\"{node}\"}} {cpus}\n# HELP trussium_sandbox_memory_total_bytes Total system memory bytes.\n# TYPE trussium_sandbox_memory_total_bytes gauge\ntrussium_sandbox_memory_total_bytes{{node_id=\"{node}\"}} {}\n# HELP trussium_sandbox_memory_used_bytes Used system memory bytes.\n# TYPE trussium_sandbox_memory_used_bytes gauge\ntrussium_sandbox_memory_used_bytes{{node_id=\"{node}\"}} {}\n# HELP trussium_sandbox_load_1m 1-minute system load average.\n# TYPE trussium_sandbox_load_1m gauge\ntrussium_sandbox_load_1m{{node_id=\"{node}\"}} {load:.4}\n# HELP trussium_sandbox_disk_free_bytes Free disk bytes in workspace root.\n# TYPE trussium_sandbox_disk_free_bytes gauge\ntrussium_sandbox_disk_free_bytes{{node_id=\"{node}\"}} {disk}\n# HELP trussium_sandbox_node_info_requests_total Total /node/info requests.\n# TYPE trussium_sandbox_node_info_requests_total counter\ntrussium_sandbox_node_info_requests_total{{node_id=\"{node}\"}} {}\n",
+        system.total_memory(),
+        system.used_memory(),
+        state.node_info_requests.load(Ordering::Relaxed)
+    );
+    ([(header::CONTENT_TYPE, "text/plain; version=0.0.4")], body).into_response()
+}
+
+async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> Response {
+    if !authorized(&headers, state.token.as_deref(), state.platform_auth) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail":"unauthorized"})),
+        )
+            .into_response();
+    }
+    let body = match to_bytes(body, MAX_REQUEST_BYTES + 1).await {
+        Ok(body) if body.len() <= MAX_REQUEST_BYTES => body,
+        _ => {
+            return rpc_error(
+                Value::Null,
+                -32600,
+                "request too large",
+                StatusCode::PAYLOAD_TOO_LARGE,
+            );
+        }
+    };
+    let request: McpRequest = match serde_json::from_slice::<McpRequest>(&body) {
+        Ok(value)
+            if value.jsonrpc == "2.0" && !value.method.is_empty() && value.method.len() <= 64 =>
+        {
+            value
+        }
+        _ => {
+            return rpc_error(
+                Value::Null,
+                -32600,
+                "invalid JSON-RPC request",
+                StatusCode::BAD_REQUEST,
+            );
+        }
+    };
+    let id = request.id;
+    let valid_id = id.is_null() || id.is_string() || id.as_i64().is_some() || id.as_u64().is_some();
+    if !valid_id || !request.params.is_object() {
+        return rpc_error(
+            id,
+            -32600,
+            "invalid JSON-RPC request",
+            StatusCode::BAD_REQUEST,
+        );
+    }
+    match request.method.as_str() {
+        "ping" => rpc_result(id, json!({})),
+        "tools/list" => rpc_result(id, json!({"tools": tool_specs(&state)})),
+        "tools/call" => call_tool(&state, &headers, id, request.params).await,
+        method => rpc_error(
+            id,
+            -32601,
+            &format!("method not found: {method}"),
+            StatusCode::OK,
+        ),
+    }
+}
+
+async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Value) -> Response {
+    let name = params.get("name").and_then(Value::as_str);
+    let Some(name) = name else {
+        return rpc_error(id, -32602, "unknown tool: null", StatusCode::OK);
+    };
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    if !args.is_object() {
+        return rpc_error(id, -32602, "arguments must be an object", StatusCode::OK);
+    }
+    let known = [
+        "read_file",
+        "write_file",
+        "edit_file",
+        "search_files",
+        "run_command",
+    ];
+    if !known.contains(&name) {
+        return rpc_error(id, -32602, &format!("unknown tool: {name}"), StatusCode::OK);
+    }
+    if let Err(message) = validate_args(name, &args) {
+        return rpc_error(id, -32602, &message, StatusCode::OK);
+    }
+    if state
+        .allowed_tools
+        .as_ref()
+        .is_some_and(|allowed| !allowed.contains(name))
+    {
+        return rpc_error(
+            id,
+            -32003,
+            &format!("tool disabled by node policy: {name}"),
+            StatusCode::OK,
+        );
+    }
+    if state.fleet_mode && matches!(name, "write_file" | "edit_file" | "run_command") {
+        let message = state
+            .approval_secret
+            .as_deref()
+            .map(|secret| {
+                verify_approval(
+                    secret,
+                    &state.node_id,
+                    name,
+                    &args,
+                    headers
+                        .get("x-trussium-approval")
+                        .and_then(|v| v.to_str().ok()),
+                    headers
+                        .get("x-trussium-run-id")
+                        .and_then(|v| v.to_str().ok()),
+                    &state.approval_state_path,
+                )
+            })
+            .unwrap_or_else(|| Some("fleet approval secret is not configured".into()));
+        if let Some(message) = message {
+            return rpc_error(id, -32003, &message, StatusCode::OK);
+        }
+    }
+    let result = match name {
+        "read_file" => read_file(&state.workspace, &args),
+        "write_file" => write_file(&state.workspace, &args),
+        "edit_file" => edit_file(&state.workspace, &args),
+        "search_files" => search_files(&state.workspace, &args),
+        "run_command" => run_command(&state.root_path, &args).await,
+        _ => unreachable!(),
+    };
+    match result {
+        Ok(value) => rpc_result(id, json!({"isError":false,"structuredContent":value})),
+        Err(message) => rpc_result(
+            id,
+            json!({"isError":true,"structuredContent":{"error":message}}),
+        ),
+    }
+}
+
+fn tool_specs(state: &AppState) -> Vec<Value> {
+    let all = vec![
+        json!({"name":"read_file","description":"Read lines from a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"start_line":{"type":"integer","minimum":1,"default":1},"end_line":{"type":"integer","minimum":1,"maximum":2000,"default":200}},"required":["path"],"additionalProperties":false}}),
+        json!({"name":"write_file","description":"Write a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"content":{"type":"string"},"overwrite":{"type":"boolean","default":false},},"required":["path","content"],"additionalProperties":false}}),
+        json!({"name":"edit_file","description":"Replace target text inside a workspace file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"target":{"type":"string","minLength":1},"replacement":{"type":"string"}},"required":["path","target","replacement"],"additionalProperties":false}}),
+        json!({"name":"search_files","description":"Search for a string across workspace files.","inputSchema":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":500},"path":{"type":"string","minLength":1,"maxLength":512,"default":"."}},"required":["query"],"additionalProperties":false}}),
+        json!({"name":"run_command","description":"Execute a shell command inside the workspace root.","inputSchema":{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":4000},"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30}},"required":["command"],"additionalProperties":false}}),
+    ];
+    all.into_iter()
+        .filter(|tool| {
+            let name = tool.get("name").and_then(Value::as_str).unwrap_or_default();
+            state
+                .allowed_tools
+                .as_ref()
+                .is_none_or(|allowed| allowed.contains(name))
+        })
+        .collect()
+}
+
+fn read_file(dir: &Dir, args: &Value) -> Result<Value, String> {
+    let path = required_string(args, "path", 512)?;
+    let start = uint_arg(args, "start_line", 1, 1, u64::MAX)? as usize;
+    let end = uint_arg(args, "end_line", 200, 1, 2000)? as usize;
+    let mut file = dir
+        .open(path)
+        .map_err(|e| format!("File not found: {path} ({e})"))?;
+    let metadata = file.metadata().map_err(io_err)?;
+    if !metadata.is_file() {
+        return Err(format!("File not found: {path}"));
+    }
+    if metadata.len() as usize > MAX_FILE_BYTES {
+        return Err(format!("File exceeds {MAX_FILE_BYTES} bytes limit"));
+    }
+    let mut content = String::new();
+    file.read_to_string(&mut content).map_err(io_err)?;
+    let lines: Vec<&str> = content.lines().collect();
+    let start_idx = start.saturating_sub(1).min(lines.len());
+    let end_idx = end.min(lines.len());
+    let selected = if end_idx > start_idx {
+        lines[start_idx..end_idx].join("\n")
+    } else {
+        String::new()
+    };
+    Ok(
+        json!({"path":path,"start_line":start_idx + 1,"end_line":end_idx,"total_lines":lines.len(),"content":selected}),
+    )
+}
+
+fn write_file(dir: &Dir, args: &Value) -> Result<Value, String> {
+    let path = required_string(args, "path", 512)?;
+    let content = args
+        .get("content")
+        .and_then(Value::as_str)
+        .ok_or("invalid arguments: content must be a string")?;
+    let overwrite = args
+        .get("overwrite")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let bytes = content.as_bytes();
+    if bytes.len() > MAX_FILE_BYTES {
+        return Err(format!("Content exceeds {MAX_FILE_BYTES} bytes limit"));
+    }
+    let path_buf = relative_path(path)?;
+    match path_buf.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            dir.create_dir_all(parent).map_err(io_err)?;
+        }
+        _ => {}
+    }
+    if dir.exists(&path_buf) && !overwrite {
+        return Err(format!("File already exists and overwrite=False: {path}"));
+    }
+    let mut options = CapOpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    let mut file = dir.open_with(&path_buf, &options).map_err(io_err)?;
+    file.write_all(bytes).map_err(io_err)?;
+    Ok(json!({"path":path,"bytes_written":bytes.len()}))
+}
+
+fn edit_file(dir: &Dir, args: &Value) -> Result<Value, String> {
+    let path = required_string(args, "path", 512)?;
+    let target = required_string(args, "target", usize::MAX)?;
+    let replacement = args
+        .get("replacement")
+        .and_then(Value::as_str)
+        .ok_or("invalid arguments: replacement must be a string")?;
+    if target.is_empty() {
+        return Err("invalid arguments: target must not be empty".into());
+    }
+    let mut file = dir
+        .open(path)
+        .map_err(|e| format!("File not found: {path} ({e})"))?;
+    if file.metadata().map_err(io_err)?.len() as usize > MAX_FILE_BYTES {
+        return Err(format!("File exceeds {MAX_FILE_BYTES} bytes limit"));
+    }
+    let mut existing = String::new();
+    file.read_to_string(&mut existing).map_err(io_err)?;
+    let count = existing.matches(target).count();
+    if count == 0 {
+        return Err("Target text not found in file".into());
+    }
+    let updated = existing.replace(target, replacement);
+    if updated.len() > MAX_FILE_BYTES {
+        return Err(format!("Updated file exceeds {MAX_FILE_BYTES} bytes limit"));
+    }
+    let path_buf = relative_path(path)?;
+    let mut options = CapOpenOptions::new();
+    options.write(true).truncate(true);
+    let mut output = dir.open_with(&path_buf, &options).map_err(io_err)?;
+    output.write_all(updated.as_bytes()).map_err(io_err)?;
+    Ok(json!({"path":path,"replacements":count}))
+}
+
+fn search_files(dir: &Dir, args: &Value) -> Result<Value, String> {
+    let query = required_string(args, "query", 500)?;
+    if query.is_empty() {
+        return Err("invalid arguments: query must not be empty".into());
+    }
+    let path = args.get("path").and_then(Value::as_str).unwrap_or(".");
+    let base = relative_path(path)?;
+    if !dir.exists(&base) {
+        return Err(format!("Search path not found: {path}"));
+    }
+    let mut stack = vec![base.clone()];
+    let mut matches = Vec::new();
+    while let Some(current) = stack.pop() {
+        let metadata = match dir.metadata(&current) {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        if metadata.is_dir() {
+            let entries = match dir.read_dir(&current) {
+                Ok(it) => it,
+                Err(_) => continue,
+            };
+            for entry in entries.flatten() {
+                if entry.file_type().map(|ty| ty.is_symlink()).unwrap_or(true) {
+                    continue;
+                }
+                stack.push(current.join(entry.file_name()));
+            }
+            continue;
+        }
+        if !metadata.is_file() || metadata.len() as usize > MAX_FILE_BYTES {
+            continue;
+        }
+        let mut file = match dir.open(&current) {
+            Ok(file) => file,
+            Err(_) => continue,
+        };
+        let mut text = String::new();
+        if file.read_to_string(&mut text).is_err() {
+            continue;
+        }
+        for (index, line) in text.lines().enumerate() {
+            if line.contains(query) {
+                matches.push(json!({"path":current.to_string_lossy(),"line":index + 1,"text":line.chars().take(300).collect::<String>()}));
+                if matches.len() >= MAX_SEARCH_MATCHES {
+                    return Ok(json!({"query":query,"matches":matches,"truncated":true}));
+                }
+            }
+        }
+    }
+    Ok(json!({"query":query,"matches":matches,"truncated":false}))
+}
+
+async fn run_command(root: &Path, args: &Value) -> Result<Value, String> {
+    let command = required_string(args, "command", 4000)?;
+    if command.is_empty() {
+        return Err("invalid arguments: command must not be empty".into());
+    }
+    let seconds = uint_arg(args, "timeout_seconds", 30, 1, 120)?;
+    #[cfg(windows)]
+    let mut child = Command::new("cmd")
+        .args(["/C", command])
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(io_err)?;
+    #[cfg(not(windows))]
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(root)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(io_err)?;
+    let stdout = child.stdout.take().ok_or("cannot capture stdout")?;
+    let stderr = child.stderr.take().ok_or("cannot capture stderr")?;
+    let out_task = tokio::spawn(read_capped(stdout));
+    let err_task = tokio::spawn(read_capped(stderr));
+    let status = match timeout(Duration::from_secs(seconds), child.wait()).await {
+        Ok(result) => result.map_err(io_err)?,
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(format!("Command timed out after {seconds}s"));
+        }
+    };
+    let stdout = out_task.await.map_err(|e| e.to_string())?;
+    let stderr = err_task.await.map_err(|e| e.to_string())?;
+    Ok(
+        json!({"exit_code":status.code(),"stdout":String::from_utf8_lossy(&stdout),"stderr":String::from_utf8_lossy(&stderr)}),
+    )
+}
+
+async fn read_capped<R: AsyncRead + Unpin>(mut reader: R) -> Vec<u8> {
+    let mut capped = Vec::with_capacity(MAX_OUTPUT_BYTES);
+    let mut buffer = [0_u8; 8192];
+    loop {
+        match reader.read(&mut buffer).await {
+            Ok(0) | Err(_) => break,
+            Ok(size) => {
+                let remaining = MAX_OUTPUT_BYTES.saturating_sub(capped.len());
+                capped.extend_from_slice(&buffer[..size.min(remaining)]);
+            }
+        }
+    }
+    capped
+}
+
+fn verify_approval(
+    secret: &str,
+    node_id: &str,
+    tool: &str,
+    args: &Value,
+    header: Option<&str>,
+    run_id: Option<&str>,
+    state_path: &Path,
+) -> Option<String> {
+    let Some(header) = header else {
+        return Some("approval permit required".into());
+    };
+    let mut parts = header.split('.');
+    if parts.next() != Some("v1") {
+        return Some("invalid approval permit".into());
+    }
+    let (Some(encoded), Some(signature), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Some("invalid approval permit".into());
+    };
+    let Ok(provided) = URL_SAFE_NO_PAD.decode(signature) else {
+        return Some("invalid approval permit".into());
+    };
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
+        return Some("invalid approval permit".into());
+    };
+    mac.update(format!("v1.{encoded}").as_bytes());
+    if mac.verify_slice(&provided).is_err() {
+        return Some("invalid approval permit".into());
+    }
+    let Ok(payload_bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
+        return Some("invalid approval permit".into());
+    };
+    let Ok(payload) = serde_json::from_slice::<Value>(&payload_bytes) else {
+        return Some("invalid approval permit".into());
+    };
+    if canonical_json(&payload).as_bytes() != payload_bytes {
+        return Some("invalid approval permit".into());
+    }
+    let now = now_seconds();
+    let issued = payload.get("issued_at").and_then(Value::as_u64);
+    let expires = payload.get("expires_at").and_then(Value::as_u64);
+    if payload.get("node_id").and_then(Value::as_str) != Some(node_id)
+        || payload.get("tool").and_then(Value::as_str) != Some(tool)
+        || payload
+            .get("run_id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            != run_id
+    {
+        return Some("approval permit target mismatch".into());
+    }
+    let digest = hex_digest(canonical_json(args).as_bytes());
+    if payload.get("arguments_sha256").and_then(Value::as_str) != Some(digest.as_str()) {
+        return Some("approval permit arguments mismatch".into());
+    }
+    let (Some(issued), Some(expires)) = (issued, expires) else {
+        return Some("approval permit expired or invalid".into());
+    };
+    if issued > now + 5
+        || expires <= now
+        || expires <= issued
+        || expires - issued > MAX_APPROVAL_TTL
+    {
+        return Some("approval permit expired or invalid".into());
+    }
+    let Some(nonce) = payload
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)
+    else {
+        return Some("invalid approval permit".into());
+    };
+    match consume_nonce(state_path, nonce, expires, now) {
+        Ok(()) => {}
+        Err(NonceError::AlreadyUsed) => return Some("approval permit already used".into()),
+        Err(NonceError::Unavailable) => return Some("approval permit state unavailable".into()),
+    }
+    None
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum NonceError {
+    AlreadyUsed,
+    Unavailable,
+}
+
+fn initialize_approval_store(path: &Path) -> rusqlite::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    }
+    let connection = Connection::open(path)?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    connection.execute(
+        "CREATE TABLE IF NOT EXISTS used_approval_nonces (nonce TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)",
+        [],
+    )?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    }
+    Ok(())
+}
+
+fn consume_nonce(state_path: &Path, nonce: &str, expires: u64, now: u64) -> Result<(), NonceError> {
+    initialize_approval_store(state_path).map_err(|_| NonceError::Unavailable)?;
+    let mut connection = Connection::open(state_path).map_err(|_| NonceError::Unavailable)?;
+    connection
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(|_| NonceError::Unavailable)?;
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|_| NonceError::Unavailable)?;
+    transaction
+        .execute(
+            "DELETE FROM used_approval_nonces WHERE expires_at <= ?1",
+            [now],
+        )
+        .map_err(|_| NonceError::Unavailable)?;
+    let inserted = transaction
+        .execute(
+            "INSERT OR IGNORE INTO used_approval_nonces (nonce, expires_at) VALUES (?1, ?2)",
+            params![nonce, expires],
+        )
+        .map_err(|_| NonceError::Unavailable)?;
+    if inserted == 0 {
+        return Err(NonceError::AlreadyUsed);
+    }
+    transaction.commit().map_err(|_| NonceError::Unavailable)
+}
+
+fn authorized(headers: &HeaderMap, expected: Option<&str>, platform_auth: bool) -> bool {
+    let Some(expected) = expected else {
+        return platform_auth;
+    };
+    let Some(value) = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    else {
+        return false;
+    };
+    let Some(token) = value.strip_prefix("Bearer ").map(str::trim) else {
+        return false;
+    };
+    token.as_bytes().ct_eq(expected.as_bytes()).into()
+}
+
+fn configured_tools(fleet_mode: bool) -> Option<BTreeSet<String>> {
+    let configured = env::var("SANDBOX_ALLOWED_TOOLS").unwrap_or_default();
+    let mut allowed: BTreeSet<String> = if configured.split(',').any(|tool| !tool.trim().is_empty())
+    {
+        configured
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect()
+    } else if fleet_mode {
+        DEFAULT_NODE_TOOLS
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect()
+    } else {
+        return None;
+    };
+    if fleet_mode && !env_bool("SANDBOX_UNSAFE_HOST_SHELL") {
+        allowed.remove("run_command");
+    }
+    Some(allowed)
+}
+
+fn required_string<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, String> {
+    let Some(value) = args.get(key).and_then(Value::as_str) else {
+        return Err(format!("invalid arguments: {key} must be a string"));
+    };
+    if value.is_empty() || value.chars().count() > max {
+        return Err(format!("invalid arguments: {key} has invalid length"));
+    }
+    Ok(value)
+}
+
+fn validate_args(name: &str, args: &Value) -> Result<(), String> {
+    let object = args
+        .as_object()
+        .ok_or_else(|| "arguments must be an object".to_string())?;
+    let allowed: &[&str] = match name {
+        "read_file" => &["path", "start_line", "end_line"],
+        "write_file" => &["path", "content", "overwrite"],
+        "edit_file" => &["path", "target", "replacement"],
+        "search_files" => &["query", "path"],
+        "run_command" => &["command", "timeout_seconds"],
+        _ => return Err(format!("unknown tool: {name}")),
+    };
+    if let Some(extra) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
+        return Err(format!("invalid arguments: unexpected field `{extra}`"));
+    }
+    match name {
+        "read_file" => {
+            required_string(args, "path", 512)?;
+            let _ = uint_arg(args, "start_line", 1, 1, u64::MAX)?;
+            let _ = uint_arg(args, "end_line", 200, 1, 2000)?;
+        }
+        "write_file" => {
+            required_string(args, "path", 512)?;
+            if args.get("content").and_then(Value::as_str).is_none() {
+                return Err("invalid arguments: content must be a string".into());
+            }
+            if args.get("overwrite").is_some()
+                && args.get("overwrite").and_then(Value::as_bool).is_none()
+            {
+                return Err("invalid arguments: overwrite must be a boolean".into());
+            }
+        }
+        "edit_file" => {
+            required_string(args, "path", 512)?;
+            required_string(args, "target", usize::MAX)?;
+            if args.get("replacement").and_then(Value::as_str).is_none() {
+                return Err("invalid arguments: replacement must be a string".into());
+            }
+        }
+        "search_files" => {
+            required_string(args, "query", 500)?;
+            if args.get("path").is_some() {
+                required_string(args, "path", 512)?;
+            }
+        }
+        "run_command" => {
+            required_string(args, "command", 4000)?;
+            let _ = uint_arg(args, "timeout_seconds", 30, 1, 120)?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(())
+}
+
+fn uint_arg(args: &Value, key: &str, default: u64, min: u64, max: u64) -> Result<u64, String> {
+    let value = match args.get(key) {
+        None => default,
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .ok_or_else(|| format!("invalid arguments: {key} must be a positive integer"))?,
+        Some(_) => return Err(format!("invalid arguments: {key} must be an integer")),
+    };
+    if value < min || value > max {
+        return Err(format!("invalid arguments: {key} is out of range"));
+    }
+    Ok(value)
+}
+
+fn relative_path(path: &str) -> Result<PathBuf, String> {
+    let path = Path::new(path);
+    if path.is_absolute()
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err("Path escapes workspace root".into());
+    }
+    Ok(path.to_path_buf())
+}
+
+fn rpc_result(id: Value, result: Value) -> Response {
+    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+}
+fn rpc_error(id: Value, code: i64, message: &str, status: StatusCode) -> Response {
+    (
+        status,
+        Json(json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})),
+    )
+        .into_response()
+}
+fn io_err(error: std::io::Error) -> String {
+    error.to_string()
+}
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+fn hostname() -> String {
+    env::var("HOSTNAME")
+        .or_else(|_| env::var("COMPUTERNAME"))
+        .or_else(|_| System::host_name().ok_or(std::env::VarError::NotPresent))
+        .unwrap_or_else(|_| "localhost".into())
+}
+fn configured_discovery_hostname() -> String {
+    let value = env::var("SANDBOX_MDNS_HOSTNAME")
+        .or_else(|_| env::var("SANDBOX_DISCOVERY_HOSTNAME"))
+        .unwrap_or_else(|_| hostname());
+    let host = value.trim().trim_end_matches('.').to_ascii_lowercase();
+    if host.ends_with(".local") {
+        host
+    } else {
+        format!("{host}.local")
+    }
+}
+fn env_bool(name: &str) -> bool {
+    env::var(name)
+        .unwrap_or_default()
+        .trim()
+        .eq_ignore_ascii_case("true")
+}
+fn hex_digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let items: Vec<String> = map
+                .iter()
+                .map(|(k, v)| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(k).unwrap_or_default(),
+                        canonical_json(v)
+                    )
+                })
+                .collect();
+            format!("{{{}}}", items.join(","))
+        }
+        Value::Array(list) => format!(
+            "[{}]",
+            list.iter()
+                .map(canonical_json)
+                .collect::<Vec<_>>()
+                .join(",")
+        ),
+        _ => serde_json::to_string(value).unwrap_or_default(),
+    }
+}
+fn prometheus_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('\n', "\\n")
+        .replace('"', "\\\"")
+}
+fn disk_free_for(root: &Path) -> u64 {
+    Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing().with_storage())
+        .iter()
+        .filter(|disk| root.starts_with(disk.mount_point()))
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())
+        .map(|disk| disk.available_space())
+        .unwrap_or(0)
+}
+async fn detect_nvidia_gpu() -> Option<String> {
+    let output = timeout(
+        Duration::from_secs(2),
+        Command::new("nvidia-smi")
+            .args(["--query-gpu=name", "--format=csv,noheader"])
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .next()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+fn python_os_name() -> &'static str {
+    match env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+fn python_arch_name() -> &'static str {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("macos", "aarch64") => "arm64",
+        (_, arch) => arch,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use http_body_util::BodyExt;
+    use tempfile::tempdir;
+    use tower::ServiceExt;
+
+    fn state(root: &Path, token: Option<&str>, fleet: bool) -> AppState {
+        AppState {
+            root_path: root.to_path_buf(),
+            workspace: Arc::new(Dir::open_ambient_dir(root, ambient_authority()).unwrap()),
+            token: token.map(str::to_string),
+            platform_auth: false,
+            node_id: "node-a".into(),
+            approval_secret: Some("a".repeat(40)),
+            approval_state_path: root.join(".approval-state"),
+            allowed_tools: if fleet {
+                Some(
+                    DEFAULT_NODE_TOOLS
+                        .iter()
+                        .map(|s| (*s).to_string())
+                        .collect(),
+                )
+            } else {
+                None
+            },
+            fleet_mode: fleet,
+            node_info_requests: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    async fn request(
+        app: Router,
+        method: &str,
+        auth: Option<&str>,
+        body: Value,
+    ) -> (StatusCode, Value) {
+        let mut builder = axum::http::Request::builder()
+            .method(method)
+            .uri("/v1/mcp")
+            .header("content-type", "application/json");
+        if let Some(auth) = auth {
+            builder = builder.header("authorization", auth);
+        }
+        let response = app
+            .oneshot(builder.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    async fn approved_request(app: Router, permit: &str, run_id: &str, body: Value) -> Value {
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/mcp")
+                    .header("content-type", "application/json")
+                    .header("authorization", "Bearer secret")
+                    .header("x-trussium-approval", permit)
+                    .header("x-trussium-run-id", run_id)
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn test_permit(secret: &str, node_id: &str, run_id: &str, tool: &str, args: &Value) -> String {
+        let now = now_seconds();
+        let payload = json!({
+            "node_id":node_id,
+            "run_id":run_id,
+            "tool":tool,
+            "arguments_sha256":hex_digest(canonical_json(args).as_bytes()),
+            "issued_at":now,
+            "expires_at":now + 30,
+            "nonce":"rust-test-one-shot-nonce"
+        });
+        let encoded = URL_SAFE_NO_PAD.encode(canonical_json(&payload).as_bytes());
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(format!("v1.{encoded}").as_bytes());
+        format!(
+            "v1.{encoded}.{}",
+            URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
+        )
+    }
+
+    #[tokio::test]
+    async fn mcp_requires_bearer_auth_and_lists_supported_tools() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("correct"), false));
+        assert_eq!(
+            request(
+                app.clone(),
+                "POST",
+                None,
+                json!({"jsonrpc":"2.0","id":1,"method":"ping"})
+            )
+            .await
+            .0,
+            StatusCode::UNAUTHORIZED
+        );
+        let (status, body) = request(
+            app,
+            "POST",
+            Some("Bearer correct"),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            body["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "read_file")
+        );
+    }
+
+    #[tokio::test]
+    async fn local_node_info_remains_public_without_a_configured_token() {
+        let root = tempdir().unwrap();
+        let response = router(state(root.path(), None, false))
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/node/info")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn workspace_reads_and_rejects_parent_traversal() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("hello.txt"), "one\ntwo\n").unwrap();
+        let app = router(state(root.path(), Some("secret"), false));
+        let (_, result) = request(app.clone(), "POST", Some("Bearer secret"), json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"hello.txt"}}})).await;
+        assert_eq!(result["result"]["structuredContent"]["content"], "one\ntwo");
+        let (_, escaped) = request(app, "POST", Some("Bearer secret"), json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"../secret"}}})).await;
+        assert_eq!(escaped["result"]["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn fleet_mutation_requires_approval_and_policy_is_reported() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("secret"), true));
+        let (_, denied) = request(app.clone(), "POST", Some("Bearer secret"), json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"new.txt","content":"no"}}})).await;
+        assert_eq!(denied["error"]["code"], -32003);
+        assert!(!root.path().join("new.txt").exists());
+        let (_, shell_denied) = request(app, "POST", Some("Bearer secret"), json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"true"}}})).await;
+        assert_eq!(shell_denied["error"]["code"], -32003);
+    }
+
+    #[tokio::test]
+    async fn harness_approval_permit_is_single_use_and_argument_bound() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = Some(BTreeSet::from(["read_file".into(), "write_file".into()]));
+        let app = router(app_state);
+        let args = json!({"path":"approved.txt","content":"approved"});
+        let secret = "a".repeat(40);
+        let permit = test_permit(&secret, "node-a", "run-123", "write_file", &args);
+        let body = json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"write_file","arguments":args}});
+        let accepted = approved_request(app.clone(), &permit, "run-123", body.clone()).await;
+        assert_eq!(accepted["result"]["isError"], false);
+        assert_eq!(
+            fs::read_to_string(root.path().join("approved.txt")).unwrap(),
+            "approved"
+        );
+        let replay = approved_request(app, &permit, "run-123", body).await;
+        assert_eq!(replay["error"]["code"], -32003);
+        assert_eq!(replay["error"]["message"], "approval permit already used");
+    }
+
+    #[tokio::test]
+    async fn malformed_tool_arguments_return_json_rpc_invalid_params() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("secret"), false));
+        let (_, result) = request(
+            app,
+            "POST",
+            Some("Bearer secret"),
+            json!({
+                "jsonrpc":"2.0","id":1,"method":"tools/call",
+                "params":{"name":"read_file","arguments":{"path":"file.txt","unknown":true}}
+            }),
+        )
+        .await;
+        assert_eq!(result["error"]["code"], -32602);
+    }
+}

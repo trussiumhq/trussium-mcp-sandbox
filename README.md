@@ -91,6 +91,25 @@ uv run ruff check src tests
 uv run mypy src tests
 uv run pytest
 ```
+
+## Rust implementation (preview)
+
+An incremental Rust implementation is being developed in [`rust/`](rust/). It
+currently covers the health, node metadata, Prometheus metrics, JSON-RPC
+`ping`/`tools/list`/`tools/call`, and workspace file/shell tools. It is **not
+yet feature-equivalent** with the Python service: browser automation, the
+browser WebSocket stream, native desktop control, and mDNS/DNS-SD advertising
+are not implemented in Rust. Keep using the Python service for those features.
+The Docker/Kubernetes and release defaults remain Python until the full
+Harness integration suite passes against Rust.
+
+```bash
+cargo test --manifest-path rust/Cargo.toml
+cargo run --manifest-path rust/Cargo.toml
+```
+
+See [Rust migration status and validation](docs/RUST_MIGRATION.md) for current
+coverage and the parity gate.
 # Fleet node setup
 
 To connect this sandbox to a Trussium Agent Harness hub, assign it a stable

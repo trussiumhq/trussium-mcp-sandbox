@@ -1,0 +1,44 @@
+# ADR 0001: Incremental Rust service with Python parity gate
+
+- **Status:** Accepted
+- **Date:** 2026-12-17
+
+## Context
+
+The Sandbox is a Python FastAPI application with MCP tools, Playwright browser
+control, native desktop backends, mDNS/DNS-SD, and durable single-use fleet
+approval permits. Replacing it all at once would risk breaking the Harness
+contract and dropping platform-specific behavior. Rust may improve throughput
+and resource use, but those benefits must be measured with equivalent features
+and workloads.
+
+## Decision
+
+Develop Rust in the same repository as an incremental implementation. Keep the
+Python service as the default for local use, containers, Kubernetes, and
+releases until the Rust service passes the Harness contract and feature parity
+gate. The Rust service must advertise only implemented tools and capabilities.
+
+The Rust core uses Tokio and Axum for async HTTP, Serde for JSON, `subtle` for
+constant-time bearer comparison, and capability-relative filesystem access for
+workspace file operations. Optional browser and desktop implementations stay
+outside the minimum core and must be validated on their actual runtimes and
+operating systems.
+
+## Consequences
+
+- Python and Rust CI run side by side during migration.
+- Browser/desktop and LAN discovery parity are explicit remaining work; their
+  Python implementations continue to serve users.
+- A Rust binary or image is a preview until the Harness integration and
+  operational checks pass.
+- Shell execution is not an OS sandbox. It runs with the service process's
+  permissions and needs explicit policy/isolation.
+- Performance, memory, static-linking, and image-size claims require measured
+  benchmarks after parity.
+
+## Revisit when
+
+Rust passes the two-node Harness integration, browser/desktop behavior has a
+documented support strategy, LAN discovery works, and equivalent workload
+benchmarks are available.

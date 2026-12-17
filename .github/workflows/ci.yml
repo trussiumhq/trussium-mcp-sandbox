@@ -10,6 +10,33 @@ permissions:
   contents: read
 
 jobs:
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - run: cargo build --manifest-path rust/Cargo.toml --locked
+      - uses: actions/checkout@v7
+        with:
+          repository: trussiumhq/trussium-agent-harness
+          path: trussium-agent-harness
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --disable-pip-version-check httpx pydantic
+      - name: Exercise Rust MCP through the Harness client
+        env:
+          TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
+        run: python rust/scripts/harness_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+
   quality:
     runs-on: ubuntu-latest
     steps:
