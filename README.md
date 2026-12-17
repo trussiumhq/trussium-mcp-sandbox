@@ -160,12 +160,13 @@ the node credential.
 `SANDBOX_MDNS_HOSTNAME` selects the hostname used by both the advertisement and
 authenticated node identity (default: system hostname). The legacy
 `SANDBOX_DISCOVERY_HOSTNAME` remains a fallback when the new variable is unset.
-Set
-`SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP on multi-homed hosts; do not
-use an interface name. Addresses are refreshed every 30 seconds without
-changing the node ID. If no eligible private address remains, the service
-record is withdrawn and is registered again with the same identity when an
-address returns. The HTTPS scheme is advertised only when both
+On multi-homed hosts, set `SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP
+(not an interface name). In the Rust preview this also restricts mDNS multicast
+to the OS interface that owns that address; the Python implementation binds
+discovery to the selected address/interface. Addresses are refreshed every 30
+seconds without changing the node ID. If no eligible private address remains,
+the service record is withdrawn and is registered again with the same identity
+when an address returns. The HTTPS scheme is advertised only when both
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
 Python Sandbox listener. The Rust preview does not support native TLS and
 rejects those variables; terminate TLS at a trusted reverse proxy or continue

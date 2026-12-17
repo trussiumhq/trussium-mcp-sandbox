@@ -3,7 +3,7 @@
 use std::{
     collections::BTreeSet,
     env,
-    net::{Ipv4Addr, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, ToSocketAddrs},
 };
 
 pub const SERVICE_TYPE: &str = "_trussium-mcp._tcp.local.";
@@ -16,6 +16,8 @@ pub struct ServiceAdvertisement {
     pub host: String,
     pub port: u16,
     pub addresses: Vec<Ipv4Addr>,
+    /// When set, constrain mDNS multicast to the interface owning this address.
+    pub interface: Option<Ipv4Addr>,
     pub properties: Vec<(String, String)>,
 }
 
@@ -46,10 +48,11 @@ impl DiscoveryConfig {
             .trim()
             .to_owned();
         validate_node_id(&node_id)?;
-        if env::var("SANDBOX_NODE_TOKEN")
-            .or_else(|_| env::var("MCP_SANDBOX_TOKEN"))
-            .unwrap_or_default()
-            .is_empty()
+        if node_token_from_values(
+            env::var("SANDBOX_NODE_TOKEN").ok(),
+            env::var("MCP_SANDBOX_TOKEN").ok(),
+        )
+        .is_none()
         {
             return Err("A node bearer token is required when LAN discovery is enabled".into());
         }
@@ -145,6 +148,7 @@ impl DiscoveryConfig {
             host,
             port: self.port,
             addresses,
+            interface: self.interface,
             properties,
         })
     }
@@ -202,6 +206,10 @@ impl AdvertisementPublisher for MdnsSdPublisher {
 
     fn register(&self, advertisement: &ServiceAdvertisement) -> Result<Self::Handle, String> {
         let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
+        if let Err(error) = configure_daemon_interface(&daemon, advertisement.interface) {
+            let _ = daemon.shutdown();
+            return Err(error);
+        }
         let info = match Self::service_info(advertisement) {
             Ok(info) => info,
             Err(error) => {
@@ -222,6 +230,7 @@ impl AdvertisementPublisher for MdnsSdPublisher {
         handle: &Self::Handle,
         advertisement: &ServiceAdvertisement,
     ) -> Result<(), String> {
+        configure_daemon_interface(&handle.daemon, advertisement.interface)?;
         let info = Self::service_info(advertisement)?;
         handle
             .daemon
@@ -233,6 +242,24 @@ impl AdvertisementPublisher for MdnsSdPublisher {
         let _ = handle.daemon.unregister(&handle.fullname);
         let _ = handle.daemon.shutdown();
     }
+}
+
+fn configure_daemon_interface(
+    daemon: &mdns_sd::ServiceDaemon,
+    interface: Option<Ipv4Addr>,
+) -> Result<(), String> {
+    daemon
+        .disable_interface(mdns_sd::IfKind::All)
+        .and_then(|()| match interface {
+            Some(address) => daemon.enable_interface(IpAddr::V4(address)),
+            None => daemon.enable_interface(mdns_sd::IfKind::All),
+        })
+        .map_err(|error| match interface {
+            Some(address) => {
+                format!("Could not restrict mDNS to interface {address}: {error}")
+            }
+            None => format!("Could not enable mDNS interfaces: {error}"),
+        })
 }
 
 /// Lifecycle wrapper. The application can supply an mdns-sd-backed publisher;
@@ -366,7 +393,8 @@ fn validate_node_id(value: &str) -> Result<(), String> {
 }
 fn validate_hostname(value: &str) -> Result<(), String> {
     let stem = value.strip_suffix(".local").unwrap_or("");
-    if stem.is_empty()
+    if value.len() > 253
+        || stem.is_empty()
         || stem.split('.').any(|label| {
             label.is_empty()
                 || label.len() > 63
@@ -380,6 +408,11 @@ fn validate_hostname(value: &str) -> Result<(), String> {
         return Err("SANDBOX_MDNS_HOSTNAME must contain valid DNS labels".into());
     }
     Ok(())
+}
+fn node_token_from_values(primary: Option<String>, fallback: Option<String>) -> Option<String> {
+    primary
+        .filter(|token| !token.trim().is_empty())
+        .or_else(|| fallback.filter(|token| !token.trim().is_empty()))
 }
 fn is_private_lan(ip: Ipv4Addr) -> bool {
     let [a, b, _, _] = ip.octets();
@@ -495,6 +528,7 @@ mod tests {
             format!("worker-{}.local.", &sha256_hex(b"node-1")[..10])
         );
         assert_eq!(record.addresses, vec![Ipv4Addr::new(192, 168, 1, 9)]);
+        assert_eq!(record.interface, None);
         assert!(
             record
                 .properties
@@ -520,12 +554,42 @@ mod tests {
         assert_eq!(info.get_fullname(), record.instance);
         assert_eq!(info.get_port(), 8080);
     }
+
+    #[test]
+    fn explicit_interface_is_kept_in_advertisement() {
+        let interface = Ipv4Addr::new(10, 2, 3, 4);
+        let config = DiscoveryConfig {
+            node_id: "node-1".into(),
+            hostname: "worker.local".into(),
+            port: 8080,
+            interface: Some(interface),
+            capabilities: vec!["mcp".into()],
+            scheme: "http".into(),
+        };
+        let record = config.advertisement(vec![interface]).unwrap();
+        assert_eq!(record.interface, Some(interface));
+        assert_eq!(record.addresses, vec![interface]);
+    }
     #[test]
     fn host_and_private_address_validation() {
         assert!(validate_hostname("good.local").is_ok());
         assert!(validate_hostname("bad_name.local").is_err());
+        assert!(validate_hostname(&format!("{}.local", "a.".repeat(126) + "a")).is_err());
         assert!(is_private_lan(Ipv4Addr::new(10, 2, 3, 4)));
         assert!(!is_private_lan(Ipv4Addr::new(169, 254, 1, 2)));
         assert!(!is_private_lan(Ipv4Addr::LOCALHOST));
+    }
+
+    #[test]
+    fn token_falls_back_when_primary_is_empty() {
+        assert_eq!(
+            node_token_from_values(Some("  ".into()), Some("fallback".into())),
+            Some("fallback".into())
+        );
+        assert_eq!(
+            node_token_from_values(Some("primary".into()), Some("fallback".into())),
+            Some("primary".into())
+        );
+        assert_eq!(node_token_from_values(None, Some(" ".into())), None);
     }
 }
