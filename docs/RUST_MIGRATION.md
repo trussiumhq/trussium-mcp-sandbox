@@ -46,6 +46,13 @@ HTTP to a trusted LAN and acknowledge the Harness plaintext warning.
 
 ## Local build and tests
 
+The repository CI runs Rust formatting, Clippy, unit tests, and a binary build
+on Ubuntu, macOS, and Windows. This validates compilation and the platform
+independent test suite on those runners; it does **not** establish mDNS
+interoperability across operating systems, firewall behavior, LAN hostname
+resolution, or physical Wi-Fi support. Harness process-level smoke tests
+remain Linux-only.
+
 ```bash
 cargo fmt --manifest-path rust/Cargo.toml --all -- --check
 cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings

@@ -1101,14 +1101,26 @@ mod tests {
 
     fn test_permit(secret: &str, node_id: &str, run_id: &str, tool: &str, args: &Value) -> String {
         let now = now_seconds();
+        test_permit_times(secret, node_id, run_id, tool, args, now, now + 30)
+    }
+
+    fn test_permit_times(
+        secret: &str,
+        node_id: &str,
+        run_id: &str,
+        tool: &str,
+        args: &Value,
+        issued_at: u64,
+        expires_at: u64,
+    ) -> String {
         let payload = json!({
             "node_id":node_id,
             "run_id":run_id,
             "tool":tool,
             "arguments_sha256":hex_digest(canonical_json(args).as_bytes()),
-            "issued_at":now,
-            "expires_at":now + 30,
-            "nonce":"rust-test-one-shot-nonce"
+            "issued_at":issued_at,
+            "expires_at":expires_at,
+            "nonce":format!("rust-test-nonce-{issued_at}-{expires_at}")
         });
         let encoded = URL_SAFE_NO_PAD.encode(canonical_json(&payload).as_bytes());
         let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
@@ -1181,7 +1193,9 @@ mod tests {
     #[tokio::test]
     async fn fleet_mutation_requires_approval_and_policy_is_reported() {
         let root = tempdir().unwrap();
-        let app = router(state(root.path(), Some("secret"), true));
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = Some(BTreeSet::from(["write_file".into()]));
+        let app = router(app_state);
         let (_, denied) = request(app.clone(), "POST", Some("Bearer secret"), json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"new.txt","content":"no"}}})).await;
         assert_eq!(denied["error"]["code"], -32003);
         assert!(!root.path().join("new.txt").exists());
@@ -1208,6 +1222,100 @@ mod tests {
         let replay = approved_request(app, &permit, "run-123", body).await;
         assert_eq!(replay["error"]["code"], -32003);
         assert_eq!(replay["error"]["message"], "approval permit already used");
+    }
+
+    #[tokio::test]
+    async fn expired_harness_approval_permit_cannot_mutate_workspace() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = Some(BTreeSet::from(["write_file".into()]));
+        let app = router(app_state);
+        let args = json!({"path":"expired.txt","content":"must not be written"});
+        let now = now_seconds();
+        let permit = test_permit_times(
+            &"a".repeat(40),
+            "node-a",
+            "run-expired",
+            "write_file",
+            &args,
+            now - 60,
+            now - 1,
+        );
+        let result = approved_request(
+            app,
+            &permit,
+            "run-expired",
+            json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"write_file","arguments":args}}),
+        ).await;
+        assert_eq!(
+            result["error"]["message"],
+            "approval permit expired or invalid"
+        );
+        assert!(!root.path().join("expired.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn invalid_signature_and_target_mismatch_cannot_mutate_workspace() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = Some(BTreeSet::from(["write_file".into()]));
+        let app = router(app_state);
+        let args = json!({"path":"denied.txt","content":"must not be written"});
+        let body = json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write_file","arguments":args}});
+        let permit = test_permit(
+            &"a".repeat(40),
+            "node-a",
+            "run-allowed",
+            "write_file",
+            &args,
+        );
+        let (encoded, signature) = permit.rsplit_once('.').unwrap();
+        let mut invalid_signature = signature.to_string();
+        let replacement = if invalid_signature.starts_with('A') {
+            'B'
+        } else {
+            'A'
+        };
+        invalid_signature.replace_range(..1, &replacement.to_string());
+        let invalid = approved_request(
+            app.clone(),
+            &format!("{encoded}.{invalid_signature}"),
+            "run-allowed",
+            body.clone(),
+        )
+        .await;
+        assert_eq!(invalid["error"]["message"], "invalid approval permit");
+
+        let mismatch = approved_request(app, &permit, "different-run", body).await;
+        assert_eq!(
+            mismatch["error"]["message"],
+            "approval permit target mismatch"
+        );
+        assert!(!root.path().join("denied.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn unlisted_tool_is_denied_even_with_valid_approval() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = Some(BTreeSet::from(["read_file".into()]));
+        let app = router(app_state);
+        let args = json!({"path":"not-allowed.txt","content":"must not be written"});
+        let permit = test_permit(
+            &"a".repeat(40),
+            "node-a",
+            "run-allowlist",
+            "write_file",
+            &args,
+        );
+        let result = approved_request(
+            app,
+            &permit,
+            "run-allowlist",
+            json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"write_file","arguments":args}}),
+        ).await;
+        assert_eq!(result["error"]["code"], -32003);
+        assert!(!root.path().join("not-allowed.txt").exists());
     }
 
     #[tokio::test]
@@ -1259,8 +1367,9 @@ mod tests {
         let outside = tempdir().unwrap();
         fs::write(outside.path().join("secret.txt"), "outside secret").unwrap();
         std::os::unix::fs::symlink(outside.path(), root.path().join("outside-link")).unwrap();
+        let app = router(state(root.path(), Some("secret"), false));
         let (status, result) = request(
-            router(state(root.path(), Some("secret"), false)),
+            app.clone(),
             "POST",
             Some("Bearer secret"),
             json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"outside-link/secret.txt"}}}),
@@ -1268,5 +1377,28 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(result["result"]["isError"], true);
+
+        let (_, write_result) = request(
+            app.clone(),
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"outside-link/new.txt","content":"must stay outside"}}}),
+        )
+        .await;
+        assert_eq!(write_result["result"]["isError"], true);
+        assert!(!outside.path().join("new.txt").exists());
+
+        let (_, edit_result) = request(
+            app,
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"edit_file","arguments":{"path":"outside-link/secret.txt","target":"outside","replacement":"modified"}}}),
+        )
+        .await;
+        assert_eq!(edit_result["result"]["isError"], true);
+        assert_eq!(
+            fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
+            "outside secret"
+        );
     }
 }
