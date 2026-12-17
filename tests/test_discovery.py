@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import socket
+import threading
 from typing import Any, ClassVar
 
 import pytest
@@ -231,3 +233,46 @@ def test_multicast_start_failure_does_not_take_down_sandbox(
     monkeypatch.setattr(app_module, "configured_advertiser", lambda **_kwargs: BrokenAdvertiser())
     with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
         assert client.get("/health/live").json() == {"status": "ok"}
+
+
+def test_advertiser_lifecycle_runs_outside_asyncio_event_loop(
+    monkeypatch: Any, tmp_path: Any
+) -> None:
+    """Synchronous Zeroconf operations must not block FastAPI's lifespan loop."""
+    class ThreadCheckingAdvertiser:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.refreshed = threading.Event()
+
+        def _record(self, operation: str) -> None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                self.calls.append(operation)
+            else:
+                raise AssertionError(f"{operation} ran on the asyncio event loop")
+
+        def start(self) -> None:
+            self._record("start")
+
+        def refresh(self) -> bool:
+            self._record("refresh")
+            self.refreshed.set()
+            return True
+
+        def close(self) -> None:
+            self._record("close")
+
+    advertiser = ThreadCheckingAdvertiser()
+    monkeypatch.setenv("SANDBOX_MDNS_ENABLED", "true")
+    monkeypatch.setenv("PORT", "18080")
+    monkeypatch.setattr(
+        app_module, "_DISCOVERY_REFRESH_INTERVAL_SECONDS", 0.01
+    )
+    monkeypatch.setattr(app_module, "configured_advertiser", lambda **_kwargs: advertiser)
+
+    with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
+        assert client.get("/health/live").json() == {"status": "ok"}
+        assert advertiser.refreshed.wait(timeout=1)
+
+    assert advertiser.calls == ["start", "refresh", "close"]
