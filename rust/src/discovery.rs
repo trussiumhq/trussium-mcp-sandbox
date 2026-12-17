@@ -159,6 +159,7 @@ impl DiscoveryConfig {
 pub trait AdvertisementPublisher {
     type Handle;
     fn register(&self, advertisement: &ServiceAdvertisement) -> Result<Self::Handle, String>;
+    fn poll(&self, _handle: &Self::Handle) {}
     fn update(
         &self,
         handle: &Self::Handle,
@@ -174,6 +175,7 @@ pub struct MdnsSdPublisher;
 pub struct MdnsSdHandle {
     daemon: mdns_sd::ServiceDaemon,
     fullname: String,
+    monitor: Option<mdns_sd::Receiver<mdns_sd::DaemonEvent>>,
 }
 
 impl MdnsSdPublisher {
@@ -208,6 +210,15 @@ impl AdvertisementPublisher for MdnsSdPublisher {
 
     fn register(&self, advertisement: &ServiceAdvertisement) -> Result<Self::Handle, String> {
         let daemon = mdns_sd::ServiceDaemon::new().map_err(|e| format!("mDNS unavailable: {e}"))?;
+        // `register` only queues work. Subscribe before configuring or registering so
+        // asynchronous socket and multicast errors are not silently lost.
+        let monitor = match daemon.monitor() {
+            Ok(receiver) => Some(receiver),
+            Err(error) => {
+                eprintln!("LAN mDNS event monitoring is unavailable: {error}");
+                None
+            }
+        };
         if let Err(error) = configure_daemon_interface(&daemon, advertisement.interface) {
             let _ = daemon.shutdown();
             return Err(error);
@@ -224,7 +235,14 @@ impl AdvertisementPublisher for MdnsSdPublisher {
             let _ = daemon.shutdown();
             return Err(format!("mDNS registration failed: {error}"));
         }
-        Ok(MdnsSdHandle { daemon, fullname })
+        eprintln!(
+            "LAN mDNS registration queued for {fullname}; waiting for a multicast announcement"
+        );
+        Ok(MdnsSdHandle {
+            daemon,
+            fullname,
+            monitor,
+        })
     }
 
     fn update(
@@ -232,6 +250,7 @@ impl AdvertisementPublisher for MdnsSdPublisher {
         handle: &Self::Handle,
         advertisement: &ServiceAdvertisement,
     ) -> Result<(), String> {
+        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
         configure_daemon_interface(&handle.daemon, advertisement.interface)?;
         let info = Self::service_info(advertisement)?;
         handle
@@ -240,9 +259,50 @@ impl AdvertisementPublisher for MdnsSdPublisher {
             .map_err(|e| format!("mDNS refresh failed: {e}"))
     }
 
+    fn poll(&self, handle: &Self::Handle) {
+        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
+    }
+
     fn unregister(&self, handle: Self::Handle) {
+        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
         let _ = handle.daemon.unregister(&handle.fullname);
         let _ = handle.daemon.shutdown();
+    }
+}
+
+/// Process a bounded number of asynchronous daemon events on the periodic refresh
+/// path. Never block the Sandbox request loop waiting for a multicast response.
+fn drain_daemon_events(fullname: &str, monitor: Option<&mdns_sd::Receiver<mdns_sd::DaemonEvent>>) {
+    let Some(monitor) = monitor else {
+        return;
+    };
+    for _ in 0..100 {
+        match monitor.try_recv() {
+            Ok(event) => {
+                if let Some(message) = describe_daemon_event(event, fullname) {
+                    eprintln!("{message}");
+                }
+            }
+            Err(mdns_sd::TryRecvError::Empty | mdns_sd::TryRecvError::Disconnected) => break,
+        }
+    }
+}
+
+fn describe_daemon_event(event: mdns_sd::DaemonEvent, fullname: &str) -> Option<String> {
+    match event {
+        mdns_sd::DaemonEvent::Error(error) => Some(format!("LAN mDNS daemon error: {error}")),
+        mdns_sd::DaemonEvent::Announce(service, interface)
+            if service.eq_ignore_ascii_case(fullname) =>
+        {
+            Some(format!(
+                "LAN mDNS service {service} announced on interface {interface}"
+            ))
+        }
+        mdns_sd::DaemonEvent::NameChange(change) => Some(format!(
+            "LAN mDNS name conflict on interface {}: {} changed to {}",
+            change.intf_name, change.original, change.new_name
+        )),
+        _ => None,
     }
 }
 
@@ -312,6 +372,7 @@ impl<P: AdvertisementPublisher> Advertiser<P> {
             self.current = Some(next);
             return Ok(true);
         }
+        self.publisher.poll(self.handle.as_ref().unwrap());
         if self.current.as_ref() == Some(&next) {
             return Ok(false);
         }
@@ -566,6 +627,43 @@ mod tests {
         let info = MdnsSdPublisher::service_info(&record).unwrap();
         assert_eq!(info.get_fullname(), record.instance);
         assert_eq!(info.get_port(), 8080);
+    }
+
+    #[test]
+    fn daemon_event_reporting_only_confirms_matching_service_announcements() {
+        let expected = "Trussium-abc._trussium-mcp._tcp.local.";
+        assert_eq!(
+            describe_daemon_event(
+                mdns_sd::DaemonEvent::Announce(
+                    expected.to_owned(),
+                    "sandbox.local.:en0".to_owned()
+                ),
+                expected
+            ),
+            Some(format!(
+                "LAN mDNS service {expected} announced on interface sandbox.local.:en0"
+            ))
+        );
+        assert_eq!(
+            describe_daemon_event(
+                mdns_sd::DaemonEvent::Announce(
+                    "another._trussium-mcp._tcp.local.".to_owned(),
+                    "en0".to_owned()
+                ),
+                expected
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn daemon_event_reporting_surfaces_async_multicast_errors() {
+        let error =
+            mdns_sd::DaemonEvent::Error(mdns_sd::Error::Msg("multicast not permitted".to_owned()));
+        assert_eq!(
+            describe_daemon_event(error, "ignored"),
+            Some("LAN mDNS daemon error: multicast not permitted".to_owned())
+        );
     }
 
     #[test]

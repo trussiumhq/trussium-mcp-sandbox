@@ -104,6 +104,13 @@ identity label, while DNS-SD supplies a separate `.local` endpoint. On
 multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the intended LAN
 for both the advertised address and multicast traffic.
 
+Rust logs that registration was queued separately from a confirmed multicast
+announcement. A log stating that the Trussium service was announced on an
+interface confirms the local daemon sent it; daemon errors are reported during
+the periodic refresh. A queued registration or absence of an error does not
+prove that another device can receive it. Verify discovery from the Harness on
+the same LAN; multicast filters and client isolation can still block delivery.
+
 The Python service can serve HTTPS directly when both TLS files are configured
 and the Harness host trusts the certificate. The Rust preview always advertises
 an HTTP listener endpoint and rejects those TLS settings. If a reverse proxy
