@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any, ClassVar
 
 import pytest
+from zeroconf import ServiceInfo
 
 from trussium_mcp_sandbox import discovery
 
@@ -11,15 +12,15 @@ class _FakeZeroconf:
     instances: ClassVar[list[_FakeZeroconf]] = []
 
     def __init__(self, **_kwargs: Any) -> None:
-        self.registered: list[discovery.ServiceInfo] = []
-        self.unregistered: list[discovery.ServiceInfo] = []
+        self.registered: list[ServiceInfo] = []
+        self.unregistered: list[ServiceInfo] = []
         self.closed = False
         self.instances.append(self)
 
-    def register_service(self, service: discovery.ServiceInfo) -> None:
+    def register_service(self, service: ServiceInfo) -> None:
         self.registered.append(service)
 
-    def unregister_service(self, service: discovery.ServiceInfo) -> None:
+    def unregister_service(self, service: ServiceInfo) -> None:
         self.unregistered.append(service)
 
     def close(self) -> None:
