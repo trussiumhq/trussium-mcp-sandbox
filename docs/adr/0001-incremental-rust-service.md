@@ -25,14 +25,22 @@ workspace file operations. Optional browser and desktop implementations stay
 outside the minimum core and must be validated on their actual runtimes and
 operating systems.
 
+The optional Rust `browser` feature now uses `chromiumoxide` over the Chrome
+DevTools Protocol and requires a separately installed Chrome/Chromium binary.
+It implements the current browser MCP tools and an authenticated screenshot
+WebSocket, but the stream uses bounded PNG polling rather than Playwright's
+screencast protocol. This is partial browser support, not feature parity; the
+Python Playwright implementation remains the supported default.
+
 ## Consequences
 
 - Python and Rust CI run side by side during migration.
-- Browser/desktop parity is explicit remaining work; the Python
-  implementations continue to serve those users. Rust has opt-in mDNS/DNS-SD
-  advertising in its server lifecycle; multi-OS/network interoperability and
-  failure behavior still need validation. Manual endpoint entry remains the
-  fallback when multicast is blocked.
+- Full browser parity and native desktop support remain explicit work; Python
+  continues to serve the supported default path. Rust's optional browser
+  feature is separately built and tested with Chromium in Linux CI. Rust also
+  has opt-in mDNS/DNS-SD advertising in its server lifecycle; multi-OS/network
+  interoperability and failure behavior still need validation. Manual endpoint
+  entry remains the fallback when multicast is blocked.
 - A Rust binary or image is a preview until the Harness integration and
   operational checks pass.
 - Shell execution is not an OS sandbox. It runs with the service process's

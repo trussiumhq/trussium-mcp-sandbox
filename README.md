@@ -104,10 +104,11 @@ advertised only when the browser starts. This preview is **not yet
 feature-equivalent** with the Python service: native desktop control is not
 implemented in Rust, and the Rust screenshot stream polls PNG frames rather
 than using Playwright's screencast stream. Python remains the supported release
-implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node advertising is implemented, but
-cross-platform and network interoperability still need validation. Discovery
-remains non-authoritative: Harness verifies a selected node using its bearer
-token, and manual endpoint entry remains available when multicast is blocked.
+implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node
+advertising is implemented, but cross-platform and network interoperability
+still need validation. Discovery remains non-authoritative: Harness verifies a
+selected node using its bearer token, and manual endpoint entry remains
+available when multicast is blocked.
 The Rust preview selects private LAN addresses by enumerating active,
 non-point-to-point local interfaces, so address selection does not depend on
 resolving the machine hostname through a DNS server. Set
@@ -127,7 +128,10 @@ cargo run --manifest-path rust/Cargo.toml
 ```
 
 To opt into the Rust browser backend, install Chromium and run
-`SANDBOX_CHROME_PATH=/path/to/chrome cargo run --manifest-path rust/Cargo.toml --features browser`.
+```bash
+SANDBOX_CHROME_PATH=/path/to/chrome \
+  cargo run --manifest-path rust/Cargo.toml --features browser
+```
 
 See [Rust migration status and validation](docs/RUST_MIGRATION.md) for current
 coverage and the parity gate.
