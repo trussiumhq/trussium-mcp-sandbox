@@ -132,7 +132,21 @@ def main() -> None:
             )
             with urlopen(request, timeout=2) as response:
                 info = json.loads(response.read())
-            assert "browser" in info["capabilities"], info
+            if "browser" not in info["capabilities"]:
+                # The Rust service keeps running when Chromium is unavailable,
+                # but captures stderr in this smoke test. Stop it here so the
+                # CI log includes the actual browser startup failure instead
+                # of only reporting the missing capability.
+                process.terminate()
+                try:
+                    out, err = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    out, err = process.communicate(timeout=5)
+                raise AssertionError(
+                    f"browser capability unavailable: {info}\n"
+                    f"Rust service stdout:\n{out}\nRust service stderr:\n{err}"
+                )
 
             listed = rpc(service_base, "tools/list", {})["result"]["tools"]
             names = {entry["name"] for entry in listed}
