@@ -209,6 +209,30 @@ def test_browser_capability_probe_rejects_unlaunchable_chromium(
         app_module._browser_runtime_available.cache_clear()
 
 
+def test_browser_capability_probe_does_not_block_on_driver_startup_failure(
+    monkeypatch: Any,
+) -> None:
+    import trussium_mcp_sandbox.app as app_module
+
+    class BrokenPlaywrightContext:
+        def __enter__(self) -> Self:
+            raise OSError("Playwright driver cannot start on this operating system")
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    fake_module = SimpleNamespace(
+        sync_playwright=lambda: BrokenPlaywrightContext(),
+    )
+    monkeypatch.setattr(app_module.importlib.util, "find_spec", lambda _name: object())
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_module)
+    app_module._browser_runtime_available.cache_clear()
+    try:
+        assert not app_module._browser_runtime_available()
+    finally:
+        app_module._browser_runtime_available.cache_clear()
+
+
 def test_desktop_tools_require_explicit_desktop_enablement(
     tmp_path: Path, monkeypatch: Any
 ) -> None:

@@ -45,16 +45,13 @@ def _browser_runtime_available() -> bool:
     try:
         if importlib.util.find_spec("playwright") is None:
             return False
-        from playwright.sync_api import Error as PlaywrightError
         from playwright.sync_api import sync_playwright
-    except (ImportError, ValueError):
-        return False
-    try:
+
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, timeout=10_000)
             browser.close()
         return True
-    except (OSError, PlaywrightError, RuntimeError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 - optional capability probes must not block the daemon
         logger.warning(
             "Browser capability disabled: Playwright Chromium startup check failed (%s)",
             type(exc).__name__,
