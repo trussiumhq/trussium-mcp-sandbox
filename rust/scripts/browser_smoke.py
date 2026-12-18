@@ -24,7 +24,7 @@ from websockets.exceptions import InvalidStatus
 
 TOKEN = "browser-smoke-token"
 PAGE = b"""<!doctype html><title>Rust CDP smoke</title>
-<input id='entry'><button id='action' onclick="document.querySelector('#result').textContent='clicked'">Click</button>
+<input id='entry'><button id='action' onclick="document.querySelector('#result').textContent='clicked'; location.hash=encodeURIComponent(document.querySelector('#entry').value)">Click</button>
 <p id='result'>ready</p><div style='height:3000px'></div>"""
 
 
@@ -162,7 +162,8 @@ def main() -> None:
             tool(service_base, "browser_type", {"selector": "#entry", "text": "typed"})
             tool(service_base, "browser_type_text", {"text": " more"})
             tool(service_base, "browser_press_key", {"key": "Tab"})
-            tool(service_base, "browser_click", {"selector": "#action"})
+            clicked = tool(service_base, "browser_click", {"selector": "#action"})
+            assert clicked["url"].endswith("#typed%20more"), clicked
             tool(service_base, "browser_click_at", {"x": 10, "y": 10})
             tool(service_base, "browser_scroll", {"delta_y": 500})
             screenshot = tool(service_base, "browser_screenshot", {"max_dim": 512})

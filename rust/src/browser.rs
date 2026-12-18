@@ -161,7 +161,17 @@ impl BrowserSession {
         let (_page, element) = self.find(selector).await?;
         timeout(ACTION_TIMEOUT, async {
             element.click().await?;
-            element.press_key("Control+A").await?;
+            let selected = element
+                .call_js_fn(
+                    "function() { this.focus(); if (typeof this.select === 'function') { try { this.select(); return true; } catch (_) {} } if (this.isContentEditable) { const selection = window.getSelection(); if (!selection) return false; const range = document.createRange(); range.selectNodeContents(this); selection.removeAllRanges(); selection.addRange(range); return true; } return false; }",
+                    true,
+                )
+                .await?;
+            if selected.result.value.as_ref().and_then(Value::as_bool) != Some(true) {
+                return Err(chromiumoxide::error::CdpError::msg(
+                    "target is not a selectable text input or editable element",
+                ));
+            }
             element.type_str(text).await
         })
         .await
