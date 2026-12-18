@@ -24,7 +24,7 @@ from websockets.exceptions import InvalidStatus
 
 TOKEN = "browser-smoke-token"
 PAGE = b"""<!doctype html><title>Rust CDP smoke</title>
-<input id='entry'><button id='action' onclick="document.querySelector('#result').textContent='clicked'; location.hash=encodeURIComponent(document.querySelector('#entry').value)">Click</button>
+<input id='entry'><button id='action' onclick="document.querySelector('#result').textContent='clicked'; history.replaceState(null, '', '#' + encodeURIComponent(document.querySelector('#entry').value))">Click</button>
 <p id='result'>ready</p><div style='height:3000px'></div>"""
 
 
