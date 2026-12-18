@@ -47,6 +47,13 @@ impl BrowserSession {
             }
             builder = builder.chrome_executable(path);
         }
+        // Some containerized CI hosts disable unprivileged user namespaces,
+        // preventing Chromium's Linux sandbox from starting. Keep the less
+        // secure mode explicitly opt-in so production deployments retain
+        // Chromium's normal sandbox by default.
+        if std::env::var("SANDBOX_CHROME_NO_SANDBOX").as_deref() == Ok("1") {
+            builder = builder.no_sandbox();
+        }
         builder
             .new_headless_mode()
             .window_size(1280, 800)

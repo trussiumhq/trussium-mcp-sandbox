@@ -61,12 +61,20 @@ native desktop tools are not implemented in Rust. Python remains the supported
 default and release implementation until Rust browser behavior passes its CI
 smoke test, Harness contract validation, and broader OS/network coverage.
 
+Chromium's own sandbox remains enabled by default. `SANDBOX_CHROME_NO_SANDBOX=1`
+is an explicit escape hatch for isolated CI/container environments that prevent
+Chromium from creating its normal Linux sandbox (for example, due to disabled
+unprivileged user namespaces). Do not enable it for a browser service exposed to
+untrusted pages or users; use a host that supports Chromium's sandbox instead.
+
 ## Local build and tests
 
 Standard Rust CI runs formatting, Clippy, unit tests, and a binary build on
 Ubuntu, macOS, and Windows without browser support. A dedicated Linux CI job
 installs Chromium and builds, tests, and smoke-tests the optional Rust browser
-tools and authenticated screenshot stream. CI does not prove physical Wi-Fi
+tools and authenticated screenshot stream. The browser smoke opts out of the
+Chromium sandbox only for its ephemeral hosted-runner process, which loads its
+local test page. CI does not prove physical Wi-Fi
 discovery or behavior across routers, VLANs, firewalls, and client isolation.
 Harness process-level smoke tests are Linux-only.
 

@@ -133,6 +133,11 @@ SANDBOX_CHROME_PATH=/path/to/chrome \
   cargo run --manifest-path rust/Cargo.toml --features browser
 ```
 
+The Chromium sandbox is on by default. Set `SANDBOX_CHROME_NO_SANDBOX=1` only
+for isolated test/container environments that cannot provide Chromium's Linux
+sandbox. Do not use this option when browsing untrusted pages in a deployed
+service.
+
 See [Rust migration status and validation](docs/RUST_MIGRATION.md) for current
 coverage and the parity gate.
 # Fleet node setup
