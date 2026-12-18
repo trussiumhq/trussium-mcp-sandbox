@@ -201,4 +201,9 @@ Discovery needs no internet gateway, cloud account, or DNS server. Without TLS,
 credentials and tool traffic travel over plaintext HTTP; a spoofed record can
 capture the token before identity verification. Use HTTP only on a trusted LAN
 and acknowledge this risk in the Harness. See [Fleet node setup](docs/FLEET_SETUP.md)
-for OS-specific firewall guidance and manual connection fallback.
+for OS-specific firewall guidance and manual connection fallback. DNS-SD
+advertising does not install a resolver on the Harness host: the Harness HTTP
+client needs the host OS to resolve the advertised `.local` endpoint. Some
+Linux installations need systemd-resolved or Avahi/NSS configured for mDNS. If
+the discovered name does not resolve, configure the OS resolver or use the
+reachable node IP as a manual endpoint.

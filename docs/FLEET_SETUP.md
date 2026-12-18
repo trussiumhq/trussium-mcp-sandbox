@@ -131,6 +131,16 @@ networking can prevent announcements from reaching the Harness; those setups
 are not verified by this feature. Keep the Sandbox TCP listener reachable from
 the Harness on the configured port (8080 by default).
 
+Service discovery does not configure hostname resolution on the Harness host.
+After receiving the DNS-SD record, the Harness HTTP client asks the host OS to
+resolve the advertised `.local` endpoint. On Linux, an mDNS-capable resolver
+(for example systemd-resolved or Avahi/NSS) must be enabled; some minimal
+distributions do not resolve `.local` names by default. macOS includes Bonjour
+resolution, subject to local-network privacy permissions. On Windows, confirm
+the active network profile and firewall allow local multicast and `.local`
+resolution. If the endpoint name does not resolve, configure the OS resolver
+or add the reachable node IP manually in Harness → Settings → Fleet.
+
 Allow the Sandbox process and local-link UDP 5353 through the host firewall.
 Also allow inbound TCP on the configured Sandbox port, restricted to the
 trusted LAN where possible:
