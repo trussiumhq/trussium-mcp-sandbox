@@ -31,10 +31,16 @@ python -m pip install 'trussium-mcp-sandbox[browser]'
 python -m playwright install chromium
 ```
 
-Restart the Sandbox after installing it. Nodes without the Playwright package
-no longer advertise browser support or list browser tools, so the Harness will
-not route browser actions to a node that cannot run them. Desktop control is a
-separate optional capability and is not enabled by installing this extra.
+Restart the Sandbox after installing it. Nodes without a working
+Playwright/Chromium setup no longer advertise browser support or list browser
+tools, so the Harness will not route browser actions to a node that cannot run
+them. Desktop control is a separate optional capability and is not enabled by
+installing this extra.
+The Sandbox checks that Chromium can start before advertising browser support.
+Use an operating system supported by the installed Playwright release; the
+current [Playwright system requirements](https://playwright.dev/python/docs/intro#system-requirements)
+list macOS 14 or later. Older Macs can still run non-browser Sandbox tools, but
+use a supported macOS or Linux host for browser automation.
 
 ## Kubernetes Deployment
 

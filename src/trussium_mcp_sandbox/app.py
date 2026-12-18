@@ -13,6 +13,7 @@ import socket
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import uvicorn
@@ -33,11 +34,31 @@ logger = logging.getLogger(__name__)
 DISCOVERY_REFRESH_SECONDS = 30
 
 
-def _browser_dependency_available() -> bool:
-    """Return whether the optional Playwright Python package is installed."""
+@lru_cache(maxsize=1)
+def _browser_runtime_available() -> bool:
+    """Return whether Playwright and Chromium can actually start.
+
+    Browser support is a runtime capability, so merely finding the Python
+    package is insufficient. Cache the probe for the process lifetime; an
+    install or OS change requires a Sandbox restart anyway.
+    """
     try:
-        return importlib.util.find_spec("playwright") is not None
+        if importlib.util.find_spec("playwright") is None:
+            return False
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
     except (ImportError, ValueError):
+        return False
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, timeout=10_000)
+            browser.close()
+        return True
+    except (OSError, PlaywrightError, RuntimeError, ValueError) as exc:
+        logger.warning(
+            "Browser capability disabled: Playwright Chromium startup check failed (%s)",
+            type(exc).__name__,
+        )
         return False
 
 
@@ -54,7 +75,7 @@ def create_app(
     platform_auth = os.environ.get("CLOUD_RUN_IAM_AUTH", "false").lower() == "true"
     toolbox = WorkspaceToolbox(root)
     browser_session = browser or PlaywrightBrowserSession()
-    browser_available = browser is not None or _browser_dependency_available()
+    browser_available = browser is not None or _browser_runtime_available()
     desktop_session = desktop or create_desktop_session()
 
     @asynccontextmanager

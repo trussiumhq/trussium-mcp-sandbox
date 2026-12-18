@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, Self
 
 from fastapi.testclient import TestClient
 
@@ -42,7 +44,7 @@ def test_node_info_requires_token_when_configured(tmp_path: Path, monkeypatch: A
 def test_node_info_exposes_capabilities_without_workspace_path(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: True)
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_runtime_available", lambda: True)
     monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
     monkeypatch.setenv("SANDBOX_DESKTOP_ENABLED", "true")
     app = create_app(workspace_root=tmp_path)
@@ -81,7 +83,7 @@ def test_node_info_uses_legacy_discovery_hostname_as_fallback(
 
 
 def test_node_tool_allowlist_is_enforced_and_reported(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: True)
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_runtime_available", lambda: True)
     monkeypatch.setenv("MCP_SANDBOX_TOKEN", "secret-node-token")
     monkeypatch.setenv("SANDBOX_ALLOWED_TOOLS", "read_file,browser_screenshot")
     app = create_app(workspace_root=tmp_path)
@@ -147,7 +149,7 @@ def test_browser_tools_are_not_advertised_without_playwright(
     monkeypatch.setenv("SANDBOX_NODE_ID", "worker-without-browser")
     monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
     monkeypatch.delenv("SANDBOX_ALLOWED_TOOLS", raising=False)
-    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: False)
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_runtime_available", lambda: False)
     client = TestClient(create_app(workspace_root=tmp_path))
     headers = {"Authorization": "Bearer node-secret"}
 
@@ -169,11 +171,42 @@ def test_explicit_browser_allowlist_does_not_expand_when_dependency_missing(
     monkeypatch.setenv("SANDBOX_NODE_ID", "worker-without-browser")
     monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
     monkeypatch.setenv("SANDBOX_ALLOWED_TOOLS", "browser_screenshot")
-    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: False)
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_runtime_available", lambda: False)
     client = TestClient(create_app(workspace_root=tmp_path))
 
     info = client.get("/node/info", headers={"Authorization": "Bearer node-secret"}).json()
     assert info["allowed_tools"] == []
+
+
+def test_browser_capability_probe_rejects_unlaunchable_chromium(
+    monkeypatch: Any,
+) -> None:
+    import trussium_mcp_sandbox.app as app_module
+
+    class Chromium:
+        def launch(self, **_kwargs: object) -> None:
+            raise RuntimeError("browser executable is unavailable")
+
+    class PlaywrightContext:
+        chromium = Chromium()
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_args: object) -> None:
+            return None
+
+    fake_module = SimpleNamespace(
+        Error=RuntimeError,
+        sync_playwright=lambda: PlaywrightContext(),
+    )
+    monkeypatch.setattr(app_module.importlib.util, "find_spec", lambda _name: object())
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_module)
+    app_module._browser_runtime_available.cache_clear()
+    try:
+        assert not app_module._browser_runtime_available()
+    finally:
+        app_module._browser_runtime_available.cache_clear()
 
 
 def test_desktop_tools_require_explicit_desktop_enablement(
