@@ -1,0 +1,38 @@
+[package]
+name = "trussium-mcp-sandbox-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.86"
+publish = false
+
+[features]
+default = []
+browser = ["dep:chromiumoxide", "dep:futures-util", "dep:image", "axum/ws"]
+
+[[bin]]
+name = "trussium-mcp-sandbox-rs"
+path = "src/main.rs"
+
+[dependencies]
+ambient-authority = "0.0.2"
+axum = { version = "0.8.9", features = ["http1", "json", "tokio"] }
+base64 = "0.23"
+cap-std = "4.0"
+hmac = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+rusqlite = { version = "0.32", features = ["bundled"] }
+subtle = "2.6"
+sysinfo = "0.33.1"
+tokio = { version = "1", features = ["full"] }
+mdns-sd = "0.21.6"
+if-addrs = "0.15"
+chromiumoxide = { version = "0.9.1", optional = true }
+futures-util = { version = "0.3", optional = true }
+image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
+tempfile = "3"

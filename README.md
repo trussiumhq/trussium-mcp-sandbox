@@ -6,7 +6,7 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
 ## Exposed Tools
 
 * **Coding (jailed to `WORKSPACE_ROOT`)**:
-  * `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
+  * `get_workspace_info` (read-only; returns `WORKSPACE_ROOT` without invoking a shell), `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
 * **Browser Computer Use (Playwright Chromium)**:
   * `browser_navigate`, `browser_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot` (returns base64 PNG)
   * `WS /v1/browser/stream`: live CDP `Page.startScreencast` JPEG frame stream, authenticated with an `Authorization: Bearer …` header.
@@ -22,6 +22,25 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
 mkdir -p workspace
 MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
 ```
+
+Browser automation is an optional capability. For a Python install, install the
+browser extra and its Chromium runtime on the computer that runs the Sandbox:
+
+```bash
+python -m pip install 'trussium-mcp-sandbox[browser]'
+python -m playwright install chromium
+```
+
+Restart the Sandbox after installing it. Nodes without a working
+Playwright/Chromium setup no longer advertise browser support or list browser
+tools, so the Harness will not route browser actions to a node that cannot run
+them. Desktop control is a separate optional capability and is not enabled by
+installing this extra.
+The Sandbox checks that Chromium can start before advertising browser support.
+Use an operating system supported by the installed Playwright release; the
+current [Playwright system requirements](https://playwright.dev/python/docs/intro#system-requirements)
+list macOS 14 or later. Older Macs can still run non-browser Sandbox tools, but
+use a supported macOS or Linux host for browser automation.
 
 ## Kubernetes Deployment
 
@@ -76,7 +95,9 @@ when this database cannot be created. Compose mounts a named volume for it;
 StorageClass must configure one before applying that manifest. Do not replace
 the database volume with ephemeral storage.
 
-Fleet nodes start with restricted tools. Enable desktop capability explicitly
+Fleet nodes start with restricted tools, including `get_workspace_info` for
+read-only requests such as `pwd`; this does not enable arbitrary shell commands.
+Enable desktop capability explicitly
 with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
 and accessibility permissions. Add write, shell, or desktop tools to
 `SANDBOX_ALLOWED_TOOLS` only when needed. Do not expose the Sandbox port to the
@@ -91,6 +112,55 @@ uv run ruff check src tests
 uv run mypy src tests
 uv run pytest
 ```
+
+## Rust implementation (preview)
+
+An incremental Rust implementation is being developed in [`rust/`](rust/). It
+currently covers the health, node metadata, Prometheus metrics, JSON-RPC
+`ping`/`tools/list`/`tools/call`, and workspace file/shell tools. Its optional
+`browser` feature uses `chromiumoxide` over CDP and requires an installed
+Chrome/Chromium executable; set `SANDBOX_CHROME_PATH` if it is not found
+automatically. Browser tools and the authenticated screenshot WebSocket are
+advertised only when the browser starts. This preview is **not yet
+feature-equivalent** with the Python service: native desktop control is not
+implemented in Rust, and the Rust screenshot stream polls PNG frames rather
+than using Playwright's screencast stream. Python remains the supported release
+implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node
+advertising is implemented, but cross-platform and network interoperability
+still need validation. Discovery remains non-authoritative: Harness verifies a
+selected node using its bearer token, and manual endpoint entry remains
+available when multicast is blocked.
+The Rust preview selects private LAN addresses by enumerating active,
+non-point-to-point local interfaces, so address selection does not depend on
+resolving the machine hostname through a DNS server. Set
+`SANDBOX_DISCOVERY_INTERFACE` on multi-homed hosts to choose the intended
+private IPv4 address.
+Rust serves HTTP only and its mDNS record currently advertises that HTTP
+listener. For HTTPS through a reverse proxy, manually connect to its HTTPS URL
+and ensure the Harness trusts the proxy certificate; mDNS does not yet carry
+proxy endpoint settings. Otherwise, use the Python service for direct TLS and
+continue using Python for browser and desktop features.
+The Docker/Kubernetes and release defaults remain Python until the full
+Harness integration suite passes against Rust.
+
+```bash
+cargo test --manifest-path rust/Cargo.toml
+cargo run --manifest-path rust/Cargo.toml
+```
+
+To opt into the Rust browser backend, install Chromium and run
+```bash
+SANDBOX_CHROME_PATH=/path/to/chrome \
+  cargo run --manifest-path rust/Cargo.toml --features browser
+```
+
+The Chromium sandbox is on by default. Set `SANDBOX_CHROME_NO_SANDBOX=1` only
+for isolated test/container environments that cannot provide Chromium's Linux
+sandbox. Do not use this option when browsing untrusted pages in a deployed
+service.
+
+See [Rust migration status and validation](docs/RUST_MIGRATION.md) for current
+coverage and the parity gate.
 # Fleet node setup
 
 To connect this sandbox to a Trussium Agent Harness hub, assign it a stable
@@ -103,7 +173,7 @@ export SANDBOX_NODE_ID="gpu-worker-1"
 export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
-export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
+export SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
 # Optional: advertise this node over the local Wi-Fi/LAN (off by default).
 export SANDBOX_MDNS_ENABLED=true
 export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
@@ -133,12 +203,17 @@ the node credential.
 `SANDBOX_MDNS_HOSTNAME` selects the hostname used by both the advertisement and
 authenticated node identity (default: system hostname). The legacy
 `SANDBOX_DISCOVERY_HOSTNAME` remains a fallback when the new variable is unset.
-Set
-`SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP on multi-homed hosts; do not
-use an interface name. Addresses are refreshed every 30 seconds without
-changing the node ID. The HTTPS scheme is advertised only when both
+On multi-homed hosts, set `SANDBOX_DISCOVERY_INTERFACE` to one private LAN IP
+(not an interface name). In the Rust preview this also restricts mDNS multicast
+to the OS interface that owns that address; the Python implementation binds
+discovery to the selected address/interface. Addresses are refreshed every 30
+seconds without changing the node ID. If no eligible private address remains,
+the service record is withdrawn and is registered again with the same identity
+when an address returns. The HTTPS scheme is advertised only when both
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
-Sandbox listener.
+Python Sandbox listener. The Rust preview does not support native TLS and
+rejects those variables; terminate TLS at a trusted reverse proxy or continue
+using the Python service when direct TLS is required.
 
 Allow local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251) and the Sandbox
 listener port through the host firewall. mDNS is link-local; routers/VLANs,
@@ -147,4 +222,9 @@ Discovery needs no internet gateway, cloud account, or DNS server. Without TLS,
 credentials and tool traffic travel over plaintext HTTP; a spoofed record can
 capture the token before identity verification. Use HTTP only on a trusted LAN
 and acknowledge this risk in the Harness. See [Fleet node setup](docs/FLEET_SETUP.md)
-for OS-specific firewall guidance and manual connection fallback.
+for OS-specific firewall guidance and manual connection fallback. DNS-SD
+advertising does not install a resolver on the Harness host: the Harness HTTP
+client needs the host OS to resolve the advertised `.local` endpoint. Some
+Linux installations need systemd-resolved or Avahi/NSS configured for mDNS. If
+the discovered name does not resolve, configure the OS resolver or use the
+reachable node IP as a manual endpoint.

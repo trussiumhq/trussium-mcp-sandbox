@@ -41,3 +41,8 @@ def test_workspace_run_command(tmp_path: Path) -> None:
     result = asyncio.run(box.run_command("echo ok"))
     assert result["exit_code"] == 0
     assert result["stdout"] == "ok\n"
+
+
+def test_get_workspace_info_returns_canonical_root_without_shell(tmp_path: Path) -> None:
+    box = WorkspaceToolbox(tmp_path)
+    assert box.get_workspace_info() == {"working_directory": str(tmp_path.resolve())}

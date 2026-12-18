@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import importlib.util
 import logging
 import os
 import platform
@@ -12,6 +13,7 @@ import socket
 import subprocess
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import lru_cache
 from pathlib import Path
 
 import uvicorn
@@ -25,10 +27,36 @@ from trussium_mcp_sandbox.discovery import (
     configured_advertiser,
     configured_discovery_hostname,
 )
-from trussium_mcp_sandbox.mcp import create_mcp_router
+from trussium_mcp_sandbox.mcp import BROWSER_TOOL_NAMES, create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
 logger = logging.getLogger(__name__)
+DISCOVERY_REFRESH_SECONDS = 30
+
+
+@lru_cache(maxsize=1)
+def _browser_runtime_available() -> bool:
+    """Return whether Playwright and Chromium can actually start.
+
+    Browser support is a runtime capability, so merely finding the Python
+    package is insufficient. Cache the probe for the process lifetime; an
+    install or OS change requires a Sandbox restart anyway.
+    """
+    try:
+        if importlib.util.find_spec("playwright") is None:
+            return False
+        sync_playwright = importlib.import_module("playwright.sync_api").sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, timeout=10_000)
+            browser.close()
+        return True
+    except Exception as exc:  # noqa: BLE001 - optional capability probes must not block the daemon
+        logger.warning(
+            "Browser capability disabled: Playwright Chromium startup check failed (%s)",
+            type(exc).__name__,
+        )
+        return False
 
 
 def create_app(
@@ -44,6 +72,7 @@ def create_app(
     platform_auth = os.environ.get("CLOUD_RUN_IAM_AUTH", "false").lower() == "true"
     toolbox = WorkspaceToolbox(root)
     browser_session = browser or PlaywrightBrowserSession()
+    browser_available = browser is not None or _browser_runtime_available()
     desktop_session = desktop or create_desktop_session()
 
     @asynccontextmanager
@@ -59,14 +88,20 @@ def create_app(
                 desktop_enabled = (
                     os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
                 )
-                capabilities = ["mcp", "files", "browser"]
+                capabilities = ["mcp", "files"]
+                if browser_available:
+                    capabilities.append("browser")
                 if desktop_enabled:
                     capabilities.append("desktop")
                 advertiser = configured_advertiser(
                     port=int(os.environ.get("PORT", "8080")), capabilities=capabilities
                 )
                 if advertiser is not None:
-                    advertiser.start()
+                    # Zeroconf's synchronous API blocks while setting up its
+                    # multicast sockets and rejects calls made on a running
+                    # asyncio loop (EventLoopBlocked). Keep it off FastAPI's
+                    # lifecycle/event-loop thread.
+                    await asyncio.to_thread(advertiser.start)
                     advertiser_started = True
             except (ImportError, OSError, RuntimeError, ValueError, ZeroconfError) as exc:
                 # Discovery is optional: blocked multicast or a bad discovery
@@ -74,17 +109,17 @@ def create_app(
                 logger.warning("LAN discovery is unavailable (%s)", type(exc).__name__)
                 if advertiser is not None:
                     try:
-                        advertiser.close()
+                        await asyncio.to_thread(advertiser.close)
                     except Exception:
                         logger.debug("Unable to clean up failed LAN advertiser", exc_info=True)
                 advertiser = None
 
         async def refresh_advertisement() -> None:
             while True:
-                await asyncio.sleep(30)
+                await asyncio.sleep(DISCOVERY_REFRESH_SECONDS)
                 if advertiser is not None and advertiser_started:
                     try:
-                        advertiser.refresh()
+                        await asyncio.to_thread(advertiser.refresh)
                     except (OSError, RuntimeError, ValueError, ZeroconfError) as exc:
                         logger.warning("LAN discovery refresh failed (%s)", type(exc).__name__)
 
@@ -100,7 +135,7 @@ def create_app(
                     pass
             if advertiser is not None:
                 try:
-                    advertiser.close()
+                    await asyncio.to_thread(advertiser.close)
                 except Exception:
                     logger.debug("Unable to close LAN discovery advertiser", exc_info=True)
             await browser_session.aclose()
@@ -117,29 +152,23 @@ def create_app(
     token = node_token
     # If configured, this is an explicit node-side capability boundary. An
     # unset value keeps the historical local sandbox tool set unchanged.
-    configured_tools = {
-        name.strip()
-        for name in os.environ.get("SANDBOX_ALLOWED_TOOLS", "").split(",")
-        if name.strip()
-    }
-    if configured_tools:
+    configured_tools_raw = os.environ.get("SANDBOX_ALLOWED_TOOLS", "")
+    has_configured_tools = bool(configured_tools_raw.strip())
+    configured_tools = {name.strip() for name in configured_tools_raw.split(",") if name.strip()}
+    if not browser_available:
+        configured_tools.difference_update(BROWSER_TOOL_NAMES)
+    if has_configured_tools:
         allowed_tools: set[str] | None = configured_tools
     elif os.environ.get("SANDBOX_NODE_ID"):
         # Fleet nodes begin in a constrained mode. File writes, shell access,
         # and desktop control require an explicit operator allowlist.
         allowed_tools = {
+            "get_workspace_info",
             "read_file",
             "search_files",
-            "browser_navigate",
-            "browser_click",
-            "browser_click_at",
-            "browser_type",
-            "browser_type_text",
-            "browser_scroll",
-            "browser_back",
-            "browser_forward",
-            "browser_screenshot",
         }
+        if browser_available:
+            allowed_tools.update(BROWSER_TOOL_NAMES)
         if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true":
             allowed_tools.update(
                 {
@@ -216,7 +245,7 @@ def create_app(
             "policy": os.environ.get("SANDBOX_NODE_POLICY", "ask-first"),
             "capabilities": [
                 "files",
-                "browser",
+                *(["browser"] if browser_available else []),
                 *(
                     ["desktop"]
                     if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
@@ -285,6 +314,7 @@ def create_app(
             allowed_tools=allowed_tools,
             approval_verifier=approval_verifier,
             fleet_mode=fleet_mode,
+            browser_available=browser_available,
         )
     )
     return app

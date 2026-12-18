@@ -26,6 +26,10 @@ class WorkspaceToolbox:
     def root(self) -> Path:
         return self._root
 
+    def get_workspace_info(self) -> dict[str, object]:
+        """Return the configured workspace directory without running a shell."""
+        return {"working_directory": str(self._root)}
+
     def resolve_path(self, relative_path: str) -> Path:
         """Resolve a relative path strictly inside the workspace root."""
         if Path(relative_path).is_absolute():
