@@ -12,6 +12,7 @@ permissions:
 jobs:
   rust-platform:
     name: Rust compile and tests (${{ matrix.os }})
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
