@@ -231,6 +231,7 @@ impl BrowserSession {
     async fn history(&self, direction: i32) -> Result<Value, String> {
         let _operation = self.operations.lock().await;
         let page = self.page().await?;
+        let previous_url = Self::current_url(&page).await;
         let _ = timeout(
             ACTION_TIMEOUT,
             page.evaluate_expression(format!("history.go({direction})")),
@@ -238,7 +239,16 @@ impl BrowserSession {
         .await
         .map_err(|_| "browser history navigation timed out".to_string())?
         .map_err(|e| e.to_string())?;
-        Ok(json!({"url":Self::current_url(&page).await}))
+        // `history.go()` schedules a browser navigation and its evaluation
+        // resolves before Chromium updates the location. Wait for the URL to
+        // change so callers receive the destination, not the stale URL.
+        let navigation_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let mut current_url = previous_url.clone();
+        while current_url == previous_url && tokio::time::Instant::now() < navigation_deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            current_url = Self::current_url(&page).await;
+        }
+        Ok(json!({"url":current_url}))
     }
     pub async fn back(&self) -> Result<Value, String> {
         self.history(-1).await

@@ -173,7 +173,7 @@ def main() -> None:
             height = int.from_bytes(png[20:24], "big")
             assert max(width, height) <= 512, (width, height)
             tool(service_base, "browser_navigate", {"url": page_base + "/two"})
-            assert tool(service_base, "browser_back")["url"] == page_base + "/"
+            assert tool(service_base, "browser_back")["url"] == page_base + "/#typed%20more"
             assert tool(service_base, "browser_forward")["url"] == page_base + "/two"
             asyncio.run(check_stream(service_base))
             print("Rust Chromium tools and authenticated WebSocket screenshot stream passed")
