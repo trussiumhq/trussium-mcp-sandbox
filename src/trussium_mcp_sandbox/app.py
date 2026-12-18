@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import importlib.util
 import logging
 import os
 import platform
@@ -25,11 +26,19 @@ from trussium_mcp_sandbox.discovery import (
     configured_advertiser,
     configured_discovery_hostname,
 )
-from trussium_mcp_sandbox.mcp import create_mcp_router
+from trussium_mcp_sandbox.mcp import BROWSER_TOOL_NAMES, create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
 logger = logging.getLogger(__name__)
 DISCOVERY_REFRESH_SECONDS = 30
+
+
+def _browser_dependency_available() -> bool:
+    """Return whether the optional Playwright Python package is installed."""
+    try:
+        return importlib.util.find_spec("playwright") is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def create_app(
@@ -45,6 +54,7 @@ def create_app(
     platform_auth = os.environ.get("CLOUD_RUN_IAM_AUTH", "false").lower() == "true"
     toolbox = WorkspaceToolbox(root)
     browser_session = browser or PlaywrightBrowserSession()
+    browser_available = browser is not None or _browser_dependency_available()
     desktop_session = desktop or create_desktop_session()
 
     @asynccontextmanager
@@ -60,7 +70,9 @@ def create_app(
                 desktop_enabled = (
                     os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
                 )
-                capabilities = ["mcp", "files", "browser"]
+                capabilities = ["mcp", "files"]
+                if browser_available:
+                    capabilities.append("browser")
                 if desktop_enabled:
                     capabilities.append("desktop")
                 advertiser = configured_advertiser(
@@ -122,12 +134,12 @@ def create_app(
     token = node_token
     # If configured, this is an explicit node-side capability boundary. An
     # unset value keeps the historical local sandbox tool set unchanged.
-    configured_tools = {
-        name.strip()
-        for name in os.environ.get("SANDBOX_ALLOWED_TOOLS", "").split(",")
-        if name.strip()
-    }
-    if configured_tools:
+    configured_tools_raw = os.environ.get("SANDBOX_ALLOWED_TOOLS", "")
+    has_configured_tools = bool(configured_tools_raw.strip())
+    configured_tools = {name.strip() for name in configured_tools_raw.split(",") if name.strip()}
+    if not browser_available:
+        configured_tools.difference_update(BROWSER_TOOL_NAMES)
+    if has_configured_tools:
         allowed_tools: set[str] | None = configured_tools
     elif os.environ.get("SANDBOX_NODE_ID"):
         # Fleet nodes begin in a constrained mode. File writes, shell access,
@@ -136,16 +148,9 @@ def create_app(
             "get_workspace_info",
             "read_file",
             "search_files",
-            "browser_navigate",
-            "browser_click",
-            "browser_click_at",
-            "browser_type",
-            "browser_type_text",
-            "browser_scroll",
-            "browser_back",
-            "browser_forward",
-            "browser_screenshot",
         }
+        if browser_available:
+            allowed_tools.update(BROWSER_TOOL_NAMES)
         if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true":
             allowed_tools.update(
                 {
@@ -222,7 +227,7 @@ def create_app(
             "policy": os.environ.get("SANDBOX_NODE_POLICY", "ask-first"),
             "capabilities": [
                 "files",
-                "browser",
+                *(["browser"] if browser_available else []),
                 *(
                     ["desktop"]
                     if os.environ.get("SANDBOX_DESKTOP_ENABLED", "false").lower() == "true"
@@ -291,6 +296,7 @@ def create_app(
             allowed_tools=allowed_tools,
             approval_verifier=approval_verifier,
             fleet_mode=fleet_mode,
+            browser_available=browser_available,
         )
     )
     return app

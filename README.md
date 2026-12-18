@@ -23,6 +23,19 @@ mkdir -p workspace
 MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
 ```
 
+Browser automation is an optional capability. For a Python install, install the
+browser extra and its Chromium runtime on the computer that runs the Sandbox:
+
+```bash
+python -m pip install 'trussium-mcp-sandbox[browser]'
+python -m playwright install chromium
+```
+
+Restart the Sandbox after installing it. Nodes without the Playwright package
+no longer advertise browser support or list browser tools, so the Harness will
+not route browser actions to a node that cannot run them. Desktop control is a
+separate optional capability and is not enabled by installing this extra.
+
 ## Kubernetes Deployment
 
 Apply [deploy/kubernetes.yaml](deploy/kubernetes.yaml) after creating the `trussium-mcp-sandbox` Secret (`token` key) in `trussium-system`.

@@ -16,6 +16,20 @@ from trussium_mcp_sandbox.desktop import DesktopError, DesktopSession
 from trussium_mcp_sandbox.workspace import WorkspaceError, WorkspaceToolbox
 
 _MAX_REQUEST_BYTES = 1_048_576
+BROWSER_TOOL_NAMES = frozenset(
+    {
+        "browser_navigate",
+        "browser_click",
+        "browser_click_at",
+        "browser_type",
+        "browser_type_text",
+        "browser_press_key",
+        "browser_scroll",
+        "browser_back",
+        "browser_forward",
+        "browser_screenshot",
+    }
+)
 
 
 class MCPRequest(BaseModel):
@@ -178,6 +192,7 @@ def create_mcp_router(
     allowed_tools: set[str] | None = None,
     approval_verifier: ApprovalVerifier | None = None,
     fleet_mode: bool = False,
+    browser_available: bool = True,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -400,6 +415,9 @@ def create_mcp_router(
         parsed = AppFocusArgs.model_validate(args)
         return await desktop.focus_app(parsed.app_name)
 
+    if not browser_available:
+        tool_specs = [tool for tool in tool_specs if tool["name"] not in BROWSER_TOOL_NAMES]
+
     handlers: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, object]]]] = {
         "get_workspace_info": _call_workspace_info,
         "read_file": _call_read_file,
@@ -425,6 +443,10 @@ def create_mcp_router(
         "app_list_windows": _call_app_list_windows,
         "app_focus": _call_app_focus,
     }
+    if not browser_available:
+        handlers = {
+            name: handler for name, handler in handlers.items() if name not in BROWSER_TOOL_NAMES
+        }
 
     @router.post("/v1/mcp")
     async def mcp_endpoint(request: Request) -> Any:

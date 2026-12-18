@@ -42,6 +42,7 @@ def test_node_info_requires_token_when_configured(tmp_path: Path, monkeypatch: A
 def test_node_info_exposes_capabilities_without_workspace_path(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: True)
     monkeypatch.setenv("SANDBOX_NODE_TOKEN", "secret-node-token")
     monkeypatch.setenv("SANDBOX_DESKTOP_ENABLED", "true")
     app = create_app(workspace_root=tmp_path)
@@ -80,6 +81,7 @@ def test_node_info_uses_legacy_discovery_hostname_as_fallback(
 
 
 def test_node_tool_allowlist_is_enforced_and_reported(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: True)
     monkeypatch.setenv("MCP_SANDBOX_TOKEN", "secret-node-token")
     monkeypatch.setenv("SANDBOX_ALLOWED_TOOLS", "read_file,browser_screenshot")
     app = create_app(workspace_root=tmp_path)
@@ -137,6 +139,41 @@ def test_named_fleet_node_starts_with_restricted_tool_set(tmp_path: Path, monkey
         },
     )
     assert denied.json()["error"]["code"] == -32003
+
+
+def test_browser_tools_are_not_advertised_without_playwright(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_ID", "worker-without-browser")
+    monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
+    monkeypatch.delenv("SANDBOX_ALLOWED_TOOLS", raising=False)
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: False)
+    client = TestClient(create_app(workspace_root=tmp_path))
+    headers = {"Authorization": "Bearer node-secret"}
+
+    info = client.get("/node/info", headers=headers).json()
+    assert "browser" not in info["capabilities"]
+    assert not any(name.startswith("browser_") for name in info["allowed_tools"])
+
+    listed = client.post(
+        "/v1/mcp",
+        headers=headers,
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}},
+    )
+    assert not any(tool["name"].startswith("browser_") for tool in listed.json()["result"]["tools"])
+
+
+def test_explicit_browser_allowlist_does_not_expand_when_dependency_missing(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    monkeypatch.setenv("SANDBOX_NODE_ID", "worker-without-browser")
+    monkeypatch.setenv("MCP_SANDBOX_TOKEN", "node-secret")
+    monkeypatch.setenv("SANDBOX_ALLOWED_TOOLS", "browser_screenshot")
+    monkeypatch.setattr("trussium_mcp_sandbox.app._browser_dependency_available", lambda: False)
+    client = TestClient(create_app(workspace_root=tmp_path))
+
+    info = client.get("/node/info", headers={"Authorization": "Bearer node-secret"}).json()
+    assert info["allowed_tools"] == []
 
 
 def test_desktop_tools_require_explicit_desktop_enablement(
