@@ -101,9 +101,12 @@ Harness, uses discovery and explicit connect, checks authenticated identity,
 approves a `write_file` run on the selected node, and verifies the other node
 is not connected or modified. CI attempts live mDNS; when multicast or native
 `.local` resolution is unavailable it reports and uses a service-record
-fixture plus loopback resolver shim. That fallback validates Harness routing
-and approval, not LAN discovery. Set `TRUSSIUM_REQUIRE_LIVE_MDNS=1` to require
-live mDNS and native hostname resolution on a multicast-capable network.
+fixture plus loopback resolver shim. The latest GitHub-hosted Rust CI run
+observed the two live mDNS advertisements but used that test-only loopback
+shim for endpoint requests. This validates advertisement and Harness routing,
+not native `.local` resolution or discovery between physical devices. Set
+`TRUSSIUM_REQUIRE_LIVE_MDNS=1` to require live mDNS and native hostname
+resolution on a multicast-capable network.
 
 `harness_fail_closed_smoke.py` rotates one node's bearer token, verifies the
 old token is rejected and registration reports `authentication_failed`, then
