@@ -183,6 +183,11 @@ def create_mcp_router(
 
     tool_specs: list[dict[str, Any]] = [
         {
+            "name": "get_workspace_info",
+            "description": "Return the configured workspace working directory. Read-only; does not execute a shell command.",
+            "inputSchema": EmptyArgs.model_json_schema(),
+        },
+        {
             "name": "read_file",
             "description": "Read lines from a file inside the workspace.",
             "inputSchema": ReadFileArgs.model_json_schema(),
@@ -294,6 +299,10 @@ def create_mcp_router(
         },
     ]
 
+    async def _call_workspace_info(args: dict[str, Any]) -> dict[str, object]:
+        EmptyArgs.model_validate(args)
+        return workspace.get_workspace_info()
+
     async def _call_read_file(args: dict[str, Any]) -> dict[str, object]:
         parsed = ReadFileArgs.model_validate(args)
         return workspace.read_file(
@@ -392,6 +401,7 @@ def create_mcp_router(
         return await desktop.focus_app(parsed.app_name)
 
     handlers: dict[str, Callable[[dict[str, Any]], Awaitable[dict[str, object]]]] = {
+        "get_workspace_info": _call_workspace_info,
         "read_file": _call_read_file,
         "write_file": _call_write_file,
         "edit_file": _call_edit_file,

@@ -6,7 +6,7 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
 ## Exposed Tools
 
 * **Coding (jailed to `WORKSPACE_ROOT`)**:
-  * `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
+  * `get_workspace_info` (read-only; returns `WORKSPACE_ROOT` without invoking a shell), `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
 * **Browser Computer Use (Playwright Chromium)**:
   * `browser_navigate`, `browser_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot` (returns base64 PNG)
   * `WS /v1/browser/stream`: live CDP `Page.startScreencast` JPEG frame stream, authenticated with an `Authorization: Bearer …` header.
@@ -76,7 +76,9 @@ when this database cannot be created. Compose mounts a named volume for it;
 StorageClass must configure one before applying that manifest. Do not replace
 the database volume with ephemeral storage.
 
-Fleet nodes start with restricted tools. Enable desktop capability explicitly
+Fleet nodes start with restricted tools, including `get_workspace_info` for
+read-only requests such as `pwd`; this does not enable arbitrary shell commands.
+Enable desktop capability explicitly
 with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
 and accessibility permissions. Add write, shell, or desktop tools to
 `SANDBOX_ALLOWED_TOOLS` only when needed. Do not expose the Sandbox port to the
@@ -152,7 +154,7 @@ export SANDBOX_NODE_ID="gpu-worker-1"
 export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
-export SANDBOX_ALLOWED_TOOLS="read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
+export SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
 # Optional: advertise this node over the local Wi-Fi/LAN (off by default).
 export SANDBOX_MDNS_ENABLED=true
 export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the machine hostname

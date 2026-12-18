@@ -226,10 +226,18 @@ private network. Discovery itself does not provide encryption or authentication.
 ## Tool permissions
 
 Fleet nodes (`SANDBOX_NODE_ID` is set) start with a restricted allowlist for
-read-only files and browser actions. Set `SANDBOX_ALLOWED_TOOLS` to an explicit
+read-only workspace information, files, and browser actions. The
+`get_workspace_info` tool returns the canonical `WORKSPACE_ROOT` for requests
+such as `pwd` without executing a shell. Set `SANDBOX_ALLOWED_TOOLS` to an explicit
 comma-separated list when additional tools are intended. That list replaces
 the default fleet allowlist, so include every tool the node should expose.
 Grant write, edit, and shell tools only to nodes that need them.
+
+If the Harness reports that `get_workspace_info` is unavailable, update the
+Sandbox package on that host and restart the service. If the host sets
+`SANDBOX_ALLOWED_TOOLS`, add `get_workspace_info` to that list; the Harness
+refresh should then show it under the node's allowed tools. Do not enable
+`run_command` just to answer `pwd`.
 
 Desktop controls require both the explicit capability opt-in and corresponding
 allowlist entries:

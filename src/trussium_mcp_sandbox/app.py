@@ -133,6 +133,7 @@ def create_app(
         # Fleet nodes begin in a constrained mode. File writes, shell access,
         # and desktop control require an explicit operator allowlist.
         allowed_tools = {
+            "get_workspace_info",
             "read_file",
             "search_files",
             "browser_navigate",

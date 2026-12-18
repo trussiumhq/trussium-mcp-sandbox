@@ -124,6 +124,7 @@ def test_named_fleet_node_starts_with_restricted_tool_set(tmp_path: Path, monkey
 
     info = client.get("/node/info", headers=headers).json()
     assert "read_file" in info["allowed_tools"]
+    assert "get_workspace_info" in info["allowed_tools"]
     assert "run_command" not in info["allowed_tools"]
     denied = client.post(
         "/v1/mcp",

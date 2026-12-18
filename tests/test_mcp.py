@@ -137,7 +137,7 @@ def test_mcp_lists_and_executes_coding_and_browser_tools(tmp_path: Path) -> None
     )
     assert listed.status_code == 200
     names = {t["name"] for t in listed.json()["result"]["tools"]}
-    assert {"read_file", "write_file", "edit_file", "search_files", "run_command"}.issubset(names)
+    assert {"get_workspace_info", "read_file", "write_file", "edit_file", "search_files", "run_command"}.issubset(names)
     assert {
         "browser_navigate",
         "browser_click",
