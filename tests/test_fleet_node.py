@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -200,7 +201,7 @@ def test_browser_capability_probe_rejects_unlaunchable_chromium(
         Error=RuntimeError,
         sync_playwright=lambda: PlaywrightContext(),
     )
-    monkeypatch.setattr(app_module.importlib.util, "find_spec", lambda _name: object())
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
     monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_module)
     app_module._browser_runtime_available.cache_clear()
     try:
@@ -224,7 +225,7 @@ def test_browser_capability_probe_does_not_block_on_driver_startup_failure(
     fake_module = SimpleNamespace(
         sync_playwright=lambda: BrokenPlaywrightContext(),
     )
-    monkeypatch.setattr(app_module.importlib.util, "find_spec", lambda _name: object())
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _name: object())
     monkeypatch.setitem(sys.modules, "playwright.sync_api", fake_module)
     app_module._browser_runtime_available.cache_clear()
     try:

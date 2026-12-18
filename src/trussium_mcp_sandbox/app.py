@@ -45,7 +45,7 @@ def _browser_runtime_available() -> bool:
     try:
         if importlib.util.find_spec("playwright") is None:
             return False
-        from playwright.sync_api import sync_playwright
+        sync_playwright = importlib.import_module("playwright.sync_api").sync_playwright
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True, timeout=10_000)
