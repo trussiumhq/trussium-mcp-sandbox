@@ -1363,10 +1363,11 @@ wheels = [
 
 [[package]]
 name = "trussium-mcp-sandbox"
-version = "0.8.1"
+version = "0.10.2"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
+    { name = "ifaddr" },
     { name = "pillow" },
     { name = "pydantic" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1391,6 +1392,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115.0" },
+    { name = "ifaddr", specifier = ">=0.2.0" },
     { name = "pillow", specifier = ">=11.0.0" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.50.0" },
     { name = "pydantic", specifier = ">=2.10.0" },
