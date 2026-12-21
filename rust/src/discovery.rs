@@ -40,19 +40,16 @@ impl DiscoveryConfig {
         capabilities: &[&str],
         scheme: &str,
     ) -> Result<Option<Self>, String> {
-        let enabled = env::var("SANDBOX_MDNS_ENABLED")
+        let enabled_setting = env::var("SANDBOX_MDNS_ENABLED")
             .or_else(|_| env::var("SANDBOX_DISCOVERY_ENABLED"))
-            .unwrap_or_default();
-        if !matches!(
-            enabled.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ) {
-            return Ok(None);
-        }
+            .ok();
         let node_id = env::var("SANDBOX_NODE_ID")
             .unwrap_or_default()
             .trim()
             .to_owned();
+        if !discovery_enabled(enabled_setting.as_deref(), !node_id.is_empty())? {
+            return Ok(None);
+        }
         validate_node_id(&node_id)?;
         if node_token_from_values(
             env::var("SANDBOX_NODE_TOKEN").ok(),
@@ -471,6 +468,18 @@ fn validate_node_id(value: &str) -> Result<(), String> {
     }
     Ok(())
 }
+fn discovery_enabled(setting: Option<&str>, has_node_id: bool) -> Result<bool, String> {
+    let Some(setting) = setting else {
+        // A configured fleet node advertises automatically. Standalone servers
+        // remain quiet unless the operator explicitly enables discovery.
+        return Ok(has_node_id);
+    };
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" | "" => Ok(false),
+        _ => Err("SANDBOX_MDNS_ENABLED must be true or false".into()),
+    }
+}
 fn validate_hostname(value: &str) -> Result<(), String> {
     let stem = value.strip_suffix(".local").unwrap_or("");
     if value.len() > 253
@@ -585,7 +594,53 @@ mod tests {
         let events = events.lock().unwrap();
         assert_eq!(events.registered.len(), 2);
         assert_eq!(events.registered[0].instance, events.registered[1].instance);
+        assert_eq!(events.registered[0].host, events.registered[1].host);
         assert_eq!(events.registered[1].addresses, vec![changed_ip]);
+    }
+
+    #[test]
+    fn duplicate_hostnames_get_distinct_stable_dns_sd_identities() {
+        let first = DiscoveryConfig {
+            node_id: "worker-a".into(),
+            hostname: "worker.local".into(),
+            port: 8080,
+            interface: None,
+            capabilities: vec!["mcp".into(), "files".into()],
+            scheme: "http".into(),
+        };
+        let second = DiscoveryConfig {
+            node_id: "worker-b".into(),
+            ..first.clone()
+        };
+        let address = Ipv4Addr::new(192, 168, 2, 102);
+        let first_record = first.advertisement(vec![address]).unwrap();
+        let second_record = second.advertisement(vec![address]).unwrap();
+        let refreshed_first = first
+            .advertisement(vec![Ipv4Addr::new(192, 168, 2, 103)])
+            .unwrap();
+
+        assert_ne!(first_record.instance, second_record.instance);
+        assert_ne!(first_record.host, second_record.host);
+        assert_eq!(first_record.host, refreshed_first.host);
+        assert_eq!(first_record.instance, refreshed_first.instance);
+        assert_eq!(first_record.properties, refreshed_first.properties);
+        assert_eq!(first_record.addresses, vec![address]);
+        assert_eq!(
+            refreshed_first.addresses,
+            vec![Ipv4Addr::new(192, 168, 2, 103)]
+        );
+        assert!(
+            first_record
+                .properties
+                .iter()
+                .any(|(key, value)| { key == "node_id" && value == "worker-a" })
+        );
+        assert!(
+            second_record
+                .properties
+                .iter()
+                .any(|(key, value)| { key == "node_id" && value == "worker-b" })
+        );
     }
 
     #[test]
@@ -609,11 +664,24 @@ mod tests {
         );
         assert_eq!(record.addresses, vec![Ipv4Addr::new(192, 168, 1, 9)]);
         assert_eq!(record.interface, None);
-        assert!(
+        assert!(record.properties.iter().all(|(k, _)| !matches!(
+            k.as_str(),
+            "token"
+                | "bearer_token"
+                | "approval_secret"
+                | "workspace"
+                | "workspace_root"
+                | "sandbox_node_token"
+        )));
+        assert_eq!(
             record
                 .properties
                 .iter()
-                .all(|(k, _)| k != "token" && k != "workspace")
+                .map(|(key, _)| key.as_str())
+                .collect::<BTreeSet<_>>(),
+            ["capabilities", "hostname", "node_id", "scheme", "version"]
+                .into_iter()
+                .collect()
         );
     }
 
@@ -743,5 +811,14 @@ mod tests {
             Some("primary".into())
         );
         assert_eq!(node_token_from_values(None, Some(" ".into())), None);
+    }
+
+    #[test]
+    fn fleet_discovery_defaults_on_but_can_be_disabled() {
+        assert!(discovery_enabled(None, true).unwrap());
+        assert!(!discovery_enabled(None, false).unwrap());
+        assert!(!discovery_enabled(Some("false"), true).unwrap());
+        assert!(discovery_enabled(Some("true"), false).unwrap());
+        assert!(discovery_enabled(Some("not-a-bool"), true).is_err());
     }
 }

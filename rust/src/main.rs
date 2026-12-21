@@ -37,6 +37,8 @@ use tokio::{
 
 #[cfg(feature = "browser")]
 mod browser;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod discovery;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
@@ -45,6 +47,14 @@ const MAX_OUTPUT_BYTES: usize = 32_768;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_APPROVAL_TTL: u64 = 60;
 const DEFAULT_NODE_TOOLS: &[&str] = &["read_file", "search_files"];
+#[cfg(feature = "desktop")]
+const DESKTOP_TOOL_NAMES: &[&str] = &[
+    "desktop_screenshot",
+    "desktop_click",
+    "desktop_type",
+    "desktop_hotkey",
+    "desktop_scroll",
+];
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -64,6 +74,10 @@ struct AppState {
     browser: Arc<browser::BrowserSession>,
     #[cfg(feature = "browser")]
     browser_available: bool,
+    #[cfg(feature = "desktop")]
+    desktop: Arc<desktop::DesktopSession>,
+    #[cfg(feature = "desktop")]
+    desktop_enabled: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +161,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             false
         }
     };
+    #[cfg(feature = "desktop")]
+    let desktop_session = Arc::new(desktop::DesktopSession::default());
+    #[cfg(feature = "desktop")]
+    let desktop_enabled = desktop_env_enabled();
     let state = AppState {
         root_path: root,
         workspace: Arc::new(workspace),
@@ -162,24 +180,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         browser: browser_session,
         #[cfg(feature = "browser")]
         browser_available,
+        #[cfg(feature = "desktop")]
+        desktop: desktop_session,
+        #[cfg(feature = "desktop")]
+        desktop_enabled,
     };
     #[cfg(feature = "browser")]
     let browser_session = state.browser.clone();
+    let mut discovery_capabilities = vec!["mcp"];
+    discovery_capabilities.extend(node_capabilities(&state));
     let app = router(state);
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
     let port_number = port.parse::<u16>()?;
-    #[cfg(feature = "browser")]
-    let discovery_capabilities: &[&str] = if browser_available {
-        &["mcp", "files", "browser"]
-    } else {
-        &["mcp", "files"]
-    };
-    #[cfg(not(feature = "browser"))]
-    let discovery_capabilities: &[&str] = &["mcp", "files"];
     let mut advertiser = match discovery::LanAdvertiser::from_env(
         port_number,
-        discovery_capabilities,
+        &discovery_capabilities,
         discovery_scheme,
     ) {
         Ok(Some(mut advertiser)) => {
@@ -369,7 +385,11 @@ fn node_capabilities(state: &AppState) -> Vec<&'static str> {
     if state.browser_available {
         capabilities.push("browser");
     }
-    #[cfg(not(feature = "browser"))]
+    #[cfg(feature = "desktop")]
+    if desktop_capability_enabled(state) {
+        capabilities.push("desktop");
+    }
+    #[cfg(all(not(feature = "browser"), not(feature = "desktop")))]
     let _ = state;
     capabilities
 }
@@ -488,6 +508,10 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
             "browser_screenshot",
         ]);
     }
+    #[cfg(feature = "desktop")]
+    if state.desktop_enabled {
+        known.extend(DESKTOP_TOOL_NAMES.iter().copied());
+    }
     if !known.contains(&name) {
         return rpc_error(id, -32602, &format!("unknown tool: {name}"), StatusCode::OK);
     }
@@ -598,6 +622,56 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
                 )
                 .await
         }
+        #[cfg(feature = "desktop")]
+        "desktop_screenshot" => {
+            state
+                .desktop
+                .screenshot(
+                    args.get("max_dim")
+                        .and_then(Value::as_u64)
+                        .map(|v| v as u32),
+                )
+                .await
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_click" => {
+            state
+                .desktop
+                .click(
+                    args["x"].as_i64().unwrap() as i32,
+                    args["y"].as_i64().unwrap() as i32,
+                    args.get("button").and_then(Value::as_str).unwrap_or("left"),
+                    args.get("clicks").and_then(Value::as_u64).unwrap_or(1) as u32,
+                )
+                .await
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_type" => {
+            state
+                .desktop
+                .type_text(args["text"].as_str().unwrap())
+                .await
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_hotkey" => {
+            let keys = args["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            state.desktop.hotkey(keys).await
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_scroll" => {
+            state
+                .desktop
+                .scroll(
+                    args.get("delta_x").and_then(Value::as_i64).unwrap_or(0) as i32,
+                    args.get("delta_y").and_then(Value::as_i64).unwrap_or(500) as i32,
+                )
+                .await
+        }
         _ => unreachable!(),
     };
     match result {
@@ -610,27 +684,41 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
 }
 
 fn requires_approval(name: &str) -> bool {
-    matches!(name, "write_file" | "edit_file" | "run_command") || {
-        #[cfg(feature = "browser")]
-        {
-            matches!(
-                name,
-                "browser_navigate"
-                    | "browser_click"
-                    | "browser_click_at"
-                    | "browser_type"
-                    | "browser_type_text"
-                    | "browser_press_key"
-                    | "browser_scroll"
-                    | "browser_back"
-                    | "browser_forward"
-            )
+    matches!(name, "write_file" | "edit_file" | "run_command")
+        || {
+            #[cfg(feature = "browser")]
+            {
+                matches!(
+                    name,
+                    "browser_navigate"
+                        | "browser_click"
+                        | "browser_click_at"
+                        | "browser_type"
+                        | "browser_type_text"
+                        | "browser_press_key"
+                        | "browser_scroll"
+                        | "browser_back"
+                        | "browser_forward"
+                )
+            }
+            #[cfg(not(feature = "browser"))]
+            {
+                false
+            }
         }
-        #[cfg(not(feature = "browser"))]
-        {
-            false
+        || {
+            #[cfg(feature = "desktop")]
+            {
+                matches!(
+                    name,
+                    "desktop_click" | "desktop_type" | "desktop_hotkey" | "desktop_scroll"
+                )
+            }
+            #[cfg(not(feature = "desktop"))]
+            {
+                false
+            }
         }
-    }
 }
 
 fn tool_specs(state: &AppState) -> Vec<Value> {
@@ -655,6 +743,16 @@ fn tool_specs(state: &AppState) -> Vec<Value> {
         json!({"name":"browser_back","description":"Navigate back in browser history.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"browser_forward","description":"Navigate forward in browser history.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"browser_screenshot","description":"Capture a base64 PNG screenshot of the browser viewport.","inputSchema":{"type":"object","properties":{"full_page":{"type":"boolean","default":false},"max_dim":{"type":["integer","null"],"minimum":128,"maximum":4096,"default":null}},"additionalProperties":false}}),
+        ]);
+    }
+    #[cfg(feature = "desktop")]
+    if state.desktop_enabled {
+        all.extend([
+            json!({"name":"desktop_screenshot","description":"Capture a base64 PNG screenshot of the native OS desktop.","inputSchema":{"type":"object","properties":{"max_dim":{"type":["integer","null"],"minimum":64,"maximum":8192,"default":null}},"additionalProperties":false}}),
+            json!({"name":"desktop_click","description":"Click at (x, y) coordinates on the native OS desktop.","inputSchema":{"type":"object","properties":{"x":{"type":"integer","minimum":0,"maximum":10000},"y":{"type":"integer","minimum":0,"maximum":10000},"button":{"type":"string","enum":["left","right","middle"],"default":"left"},"clicks":{"type":"integer","minimum":1,"maximum":3,"default":1}},"required":["x","y"],"additionalProperties":false}}),
+            json!({"name":"desktop_type","description":"Type text into the currently focused native OS application.","inputSchema":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":4000}},"required":["text"],"additionalProperties":false}}),
+            json!({"name":"desktop_hotkey","description":"Press a key combination (e.g. ['cmd', 's']) on the native OS.","inputSchema":{"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5}},"required":["keys"],"additionalProperties":false}}),
+            json!({"name":"desktop_scroll","description":"Scroll vertically or horizontally on the native OS desktop.","inputSchema":{"type":"object","properties":{"delta_x":{"type":"integer","minimum":-5000,"maximum":5000,"default":0},"delta_y":{"type":"integer","minimum":-5000,"maximum":5000,"default":500}},"additionalProperties":false}}),
         ]);
     }
     all.into_iter()
@@ -1034,10 +1132,16 @@ fn configured_tools(fleet_mode: bool) -> Option<BTreeSet<String>> {
             .map(str::to_string)
             .collect()
     } else if fleet_mode {
-        DEFAULT_NODE_TOOLS
+        #[allow(unused_mut)]
+        let mut set: BTreeSet<String> = DEFAULT_NODE_TOOLS
             .iter()
             .map(|s| (*s).to_string())
-            .collect()
+            .collect();
+        #[cfg(feature = "desktop")]
+        if desktop_env_enabled() {
+            set.extend(DESKTOP_TOOL_NAMES.iter().map(|s| (*s).to_string()));
+        }
+        set
     } else {
         return None;
     };
@@ -1085,6 +1189,16 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "browser_back" | "browser_forward" => &[],
         #[cfg(feature = "browser")]
         "browser_screenshot" => &["full_page", "max_dim"],
+        #[cfg(feature = "desktop")]
+        "desktop_screenshot" => &["max_dim"],
+        #[cfg(feature = "desktop")]
+        "desktop_click" => &["x", "y", "button", "clicks"],
+        #[cfg(feature = "desktop")]
+        "desktop_type" => &["text"],
+        #[cfg(feature = "desktop")]
+        "desktop_hotkey" => &["keys"],
+        #[cfg(feature = "desktop")]
+        "desktop_scroll" => &["delta_x", "delta_y"],
         _ => return Err(format!("unknown tool: {name}")),
     };
     if let Some(extra) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
@@ -1191,6 +1305,70 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
                 }
             }
         }
+        #[cfg(feature = "desktop")]
+        "desktop_screenshot" => {
+            if let Some(value) = args.get("max_dim") {
+                if !value.is_null() && value.as_u64().is_none_or(|dim| !(64..=8192).contains(&dim))
+                {
+                    return Err("invalid arguments: max_dim is out of range".into());
+                }
+            }
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_click" => {
+            for coord in ["x", "y"] {
+                let Some(val) = args.get(coord).and_then(Value::as_u64) else {
+                    return Err(format!("invalid arguments: {coord} must be an integer"));
+                };
+                if val > 10000 {
+                    return Err(format!("invalid arguments: {coord} is out of range"));
+                }
+            }
+            if let Some(button) = args.get("button") {
+                if button
+                    .as_str()
+                    .is_none_or(|b| !matches!(b, "left" | "right" | "middle"))
+                {
+                    return Err(
+                        "invalid arguments: button must be 'left', 'right', or 'middle'".into(),
+                    );
+                }
+            }
+            if args.get("clicks").is_some() {
+                let _ = uint_arg(args, "clicks", 1, 1, 3)?;
+            }
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_type" => {
+            required_string(args, "text", 4000)?;
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_hotkey" => {
+            let Some(keys) = args.get("keys").and_then(Value::as_array) else {
+                return Err("invalid arguments: keys must be an array".into());
+            };
+            if keys.is_empty() || keys.len() > 5 {
+                return Err("invalid arguments: keys must contain between 1 and 5 items".into());
+            }
+            for key in keys {
+                if key.as_str().is_none_or(str::is_empty) {
+                    return Err("invalid arguments: each key must be a non-empty string".into());
+                }
+            }
+        }
+        #[cfg(feature = "desktop")]
+        "desktop_scroll" => {
+            for key in ["delta_x", "delta_y"] {
+                if let Some(value) = args.get(key) {
+                    if value
+                        .as_i64()
+                        .is_none_or(|value| !(-5000..=5000).contains(&value))
+                    {
+                        return Err(format!("invalid arguments: {key} is out of range"));
+                    }
+                }
+            }
+        }
         _ => unreachable!(),
     }
     Ok(())
@@ -1275,6 +1453,24 @@ fn env_bool(name: &str) -> bool {
         .unwrap_or_default()
         .trim()
         .eq_ignore_ascii_case("true")
+}
+#[cfg(feature = "desktop")]
+fn desktop_env_enabled() -> bool {
+    env::var("SANDBOX_ENABLE_DESKTOP")
+        .map(|v| {
+            let trimmed = v.trim();
+            trimmed.eq_ignore_ascii_case("true") || trimmed == "1"
+        })
+        .unwrap_or(false)
+}
+#[cfg(feature = "desktop")]
+fn desktop_capability_enabled(state: &AppState) -> bool {
+    state.desktop_enabled
+        && state.allowed_tools.as_ref().is_none_or(|allowed| {
+            DESKTOP_TOOL_NAMES
+                .iter()
+                .any(|tool| allowed.contains(*tool))
+        })
 }
 fn hex_digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
@@ -1391,6 +1587,10 @@ mod tests {
             browser: Arc::new(browser::BrowserSession::default()),
             #[cfg(feature = "browser")]
             browser_available: false,
+            #[cfg(feature = "desktop")]
+            desktop: Arc::new(desktop::DesktopSession::default()),
+            #[cfg(feature = "desktop")]
+            desktop_enabled: false,
         }
     }
 
@@ -1549,6 +1749,151 @@ mod tests {
         assert!(validate_args("browser_scroll", &json!({"delta_x":0,"delta_y":5001})).is_err());
         assert!(validate_args("browser_screenshot", &json!({"max_dim":64})).is_err());
         assert!(validate_args("browser_back", &json!({"unexpected":true})).is_err());
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    #[test]
+    fn desktop_tools_absent_without_feature() {
+        let root = tempdir().unwrap();
+        let app_state = state(root.path(), Some("secret"), false);
+        assert!(!node_capabilities(&app_state).contains(&"desktop"));
+        assert!(!tool_specs(&app_state).iter().any(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("desktop_"))
+        }));
+    }
+
+    #[cfg(feature = "desktop")]
+    #[tokio::test]
+    async fn desktop_contract_is_feature_and_env_gated_and_mutations_require_approval() {
+        let root = tempdir().unwrap();
+        let mut app_state = state(root.path(), Some("secret"), true);
+        app_state.allowed_tools = None;
+
+        // Disabled by default (SANDBOX_ENABLE_DESKTOP not enabled)
+        assert!(!node_capabilities(&app_state).contains(&"desktop"));
+        assert!(!tool_specs(&app_state).iter().any(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("desktop_"))
+        }));
+        let (_, unknown_resp) = request(
+            router(app_state.clone()),
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"desktop_screenshot","arguments":{}}}),
+        )
+        .await;
+        assert_eq!(unknown_resp["error"]["code"], -32602);
+
+        // Enabled, but excluded by SANDBOX_ALLOWED_TOOLS
+        app_state.desktop_enabled = true;
+        app_state.allowed_tools = Some(BTreeSet::from(["read_file".into()]));
+        assert!(!node_capabilities(&app_state).contains(&"desktop"));
+        assert!(!tool_specs(&app_state).iter().any(|tool| {
+            tool["name"]
+                .as_str()
+                .is_some_and(|n| n.starts_with("desktop_"))
+        }));
+
+        // Enabled and allowed
+        app_state.allowed_tools = None;
+        assert!(node_capabilities(&app_state).contains(&"desktop"));
+        let specs = tool_specs(&app_state);
+        let names: Vec<&str> = specs
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        for name in DESKTOP_TOOL_NAMES {
+            assert!(names.contains(name), "missing desktop tool {name}");
+        }
+
+        // Verify schemas match Python
+        let click_spec = specs.iter().find(|t| t["name"] == "desktop_click").unwrap();
+        assert_eq!(click_spec["inputSchema"]["required"], json!(["x", "y"]));
+        assert_eq!(
+            click_spec["inputSchema"]["additionalProperties"],
+            json!(false)
+        );
+        assert_eq!(
+            click_spec["inputSchema"]["properties"]["button"]["enum"],
+            json!(["left", "right", "middle"])
+        );
+
+        let hotkey_spec = specs
+            .iter()
+            .find(|t| t["name"] == "desktop_hotkey")
+            .unwrap();
+        assert_eq!(hotkey_spec["inputSchema"]["required"], json!(["keys"]));
+        assert_eq!(
+            hotkey_spec["inputSchema"]["properties"]["keys"]["minItems"],
+            json!(1)
+        );
+        assert_eq!(
+            hotkey_spec["inputSchema"]["properties"]["keys"]["maxItems"],
+            json!(5)
+        );
+
+        // Mutating approval enforcement
+        for name in [
+            "desktop_click",
+            "desktop_type",
+            "desktop_hotkey",
+            "desktop_scroll",
+        ] {
+            assert!(requires_approval(name), "{name} must require approval");
+        }
+        assert!(!requires_approval("desktop_screenshot"));
+
+        let (_, denied) = request(
+            router(app_state),
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"desktop_click","arguments":{"x":10,"y":20}}}),
+        )
+        .await;
+        assert_eq!(denied["error"]["code"], -32003);
+    }
+
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn desktop_tool_arguments_are_bounded_and_strict() {
+        assert!(validate_args("desktop_screenshot", &json!({})).is_ok());
+        assert!(validate_args("desktop_screenshot", &json!({"max_dim": 1280})).is_ok());
+        assert!(validate_args("desktop_screenshot", &json!({"max_dim": 32})).is_err());
+        assert!(validate_args("desktop_screenshot", &json!({"unexpected": true})).is_err());
+
+        assert!(validate_args("desktop_click", &json!({"x": 100, "y": 200})).is_ok());
+        assert!(
+            validate_args(
+                "desktop_click",
+                &json!({"x": 10, "y": 20, "button": "right", "clicks": 2})
+            )
+            .is_ok()
+        );
+        assert!(validate_args("desktop_click", &json!({"x": 10001, "y": 0})).is_err());
+        assert!(validate_args("desktop_click", &json!({"x": 0})).is_err());
+        assert!(
+            validate_args("desktop_click", &json!({"x": 0, "y": 0, "button": "side"})).is_err()
+        );
+        assert!(validate_args("desktop_click", &json!({"x": 0, "y": 0, "clicks": 4})).is_err());
+
+        assert!(validate_args("desktop_type", &json!({"text": "hello"})).is_ok());
+        assert!(validate_args("desktop_type", &json!({"text": ""})).is_err());
+
+        assert!(validate_args("desktop_hotkey", &json!({"keys": ["cmd", "s"]})).is_ok());
+        assert!(validate_args("desktop_hotkey", &json!({"keys": []})).is_err());
+        assert!(
+            validate_args(
+                "desktop_hotkey",
+                &json!({"keys": ["a", "b", "c", "d", "e", "f"]})
+            )
+            .is_err()
+        );
+
+        assert!(validate_args("desktop_scroll", &json!({"delta_x": 0, "delta_y": -300})).is_ok());
+        assert!(validate_args("desktop_scroll", &json!({"delta_x": 0, "delta_y": 5001})).is_err());
     }
 
     #[tokio::test]

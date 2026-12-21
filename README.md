@@ -122,14 +122,18 @@ currently covers the health, node metadata, Prometheus metrics, JSON-RPC
 Chrome/Chromium executable; set `SANDBOX_CHROME_PATH` if it is not found
 automatically. Browser tools and the authenticated screenshot WebSocket are
 advertised only when the browser starts. This preview is **not yet
-feature-equivalent** with the Python service: native desktop control is not
-implemented in Rust, and the Rust screenshot stream polls PNG frames rather
-than using Playwright's screencast stream. Python remains the supported release
-implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node
-advertising is implemented, but cross-platform and network interoperability
-still need validation. Discovery remains non-authoritative: Harness verifies a
-selected node using its bearer token, and manual endpoint entry remains
-available when multicast is blocked.
+feature-equivalent** with the Python service: native desktop control is
+available through an optional Rust `desktop` feature, and the Rust screenshot
+stream polls PNG frames rather than using Playwright's screencast stream.
+Python remains the supported release implementation until parity is validated.
+IPv4 mDNS/DNS-SD node advertising is implemented, but cross-platform and network
+interoperability still need validation. In Rust, a node with `SANDBOX_NODE_ID`
+and a node bearer token advertises automatically; set `SANDBOX_MDNS_ENABLED=false`
+to disable it. Standalone Rust servers stay quiet unless discovery is explicitly
+enabled. Discovery remains non-authoritative: Harness verifies a selected node
+using its bearer token, and manual endpoint entry remains available when
+multicast is blocked. Python discovery remains opt-in while Python is the
+supported release implementation.
 The Rust preview selects private LAN addresses by enumerating active,
 non-point-to-point local interfaces, so address selection does not depend on
 resolving the machine hostname through a DNS server. Set
@@ -140,8 +144,8 @@ Rust supports direct HTTPS when both `SANDBOX_TLS_CERTFILE` and
 scheme and listener port; the certificate must be trusted by the Harness and
 include the unique DNS-SD endpoint hostname in its subject alternative names.
 If a reverse proxy terminates TLS, connect to the proxy URL manually because
-mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser
-features remain preview-only and native desktop control is not implemented.
+mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser and
+desktop features remain preview-only.
 The Docker/Kubernetes and release defaults remain Python until the full
 Harness integration suite passes against Rust.
 
@@ -193,14 +197,17 @@ authenticated VPN and protect `/metrics` with network policy when exposed.
 
 ### Optional LAN discovery
 
-The Sandbox can advertise itself over mDNS/DNS-SD for Harness Fleet discovery.
-It is disabled by default. Set `SANDBOX_MDNS_ENABLED=true` (or the legacy
-`SANDBOX_DISCOVERY_ENABLED=true`) to advertise the `_trussium-mcp._tcp.local.`
-service. Records contain only the stable node ID, hostname, scheme, port, and
-capability hints. They never include tokens, approval secrets, workspace paths,
-or allowlists. Discovery does not authenticate or authorize a node: the Harness
-must explicitly connect and authenticate `/node/info` and MCP requests using
-the node credential.
+The Sandbox advertises itself over mDNS/DNS-SD for Harness Fleet discovery.
+Python discovery is disabled by default. Rust discovery starts automatically
+when `SANDBOX_NODE_ID` and a node bearer token are configured; set
+`SANDBOX_MDNS_ENABLED=false` to disable it. Set `SANDBOX_MDNS_ENABLED=true` to
+explicitly enable discovery on a standalone Rust server (which must also have a
+stable `SANDBOX_NODE_ID` and node bearer token). The legacy
+`SANDBOX_DISCOVERY_ENABLED` setting remains supported. Records contain only the
+stable node ID, hostname, scheme, port, and capability hints. They never include
+tokens, approval secrets, workspace paths, or allowlists. Discovery does not
+authenticate or authorize a node: the Harness must explicitly connect and
+authenticate `/node/info` and MCP requests using the node credential.
 
 `SANDBOX_MDNS_HOSTNAME` selects the hostname used by both the advertisement and
 authenticated node identity (default: system hostname). The legacy

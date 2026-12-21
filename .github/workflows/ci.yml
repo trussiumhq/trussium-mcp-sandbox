@@ -111,6 +111,30 @@ jobs:
           SANDBOX_CHROME_NO_SANDBOX: "1"
         run: python rust/scripts/browser_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
 
+  rust-desktop:
+    name: Rust optional desktop feature
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Install Linux desktop automation dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
+            libpipewire-0.3-dev libwayland-dev libgbm-dev libdrm-dev \
+            libegl1-mesa-dev \
+            libclang-dev pkg-config
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features desktop -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked --features desktop
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop
+
   quality:
     runs-on: ubuntu-latest
     steps:

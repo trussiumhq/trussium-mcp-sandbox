@@ -23,9 +23,12 @@ not make `run_command` an operating-system sandbox: approved shell commands run
 with the service process's host permissions. Keep shell disabled for fleet
 nodes unless needed, and isolate the service using OS/container policy.
 
-Rust LAN discovery is opt-in. It withdraws old records when no eligible
-private address remains and retries registration as addresses return. Discovery
-still needs interoperability testing across operating systems, firewalls,
+Rust LAN discovery starts automatically for a configured fleet node (stable
+`SANDBOX_NODE_ID` and a bearer token). Set `SANDBOX_MDNS_ENABLED=false` to
+disable it; standalone servers remain undiscoverable unless explicitly enabled.
+It withdraws old records when no eligible private address remains and retries
+registration as addresses return. Discovery still needs interoperability
+testing across operating systems, firewalls,
 Wi-Fi access points, VPNs, and container/network topologies. If multicast is
 unavailable, connect manually in Harness Fleet Settings. The Harness still
 authenticates node identity using its bearer token. Direct HTTPS is supported
@@ -60,8 +63,7 @@ are read-only.
 Browser startup is attempted when the feature is enabled. If Chrome is missing
 or cannot start, the service continues for non-browser tools and omits browser
 tools and capability from MCP and node metadata. Use `SANDBOX_CHROME_PATH` to
-override executable discovery. This is not yet full Playwright parity, and
-native desktop tools are not implemented in Rust. Python remains the supported
+override executable discovery. This is not yet full Playwright parity. Python remains the supported
 default and release implementation until Rust browser behavior passes its CI
 smoke test, Harness contract validation, and broader OS/network coverage.
 
@@ -70,6 +72,29 @@ is an explicit escape hatch for isolated CI/container environments that prevent
 Chromium from creating its normal Linux sandbox (for example, due to disabled
 unprivileged user namespaces). Do not enable it for a browser service exposed to
 untrusted pages or users; use a host that supports Chromium's sandbox instead.
+
+## Optional Rust desktop build
+
+The Rust preview also has an optional `desktop` Cargo feature backed by `xcap`
+and `enigo` for native desktop automation (`desktop_screenshot`,
+`desktop_click`, `desktop_type`, `desktop_hotkey`, and `desktop_scroll`):
+
+```bash
+SANDBOX_ENABLE_DESKTOP=true \
+  cargo run --manifest-path rust/Cargo.toml --features desktop
+```
+
+Even when compiled with `--features desktop`, the `"desktop"` capability and
+`desktop_*` tools are only advertised when `SANDBOX_ENABLE_DESKTOP=true` (or
+`1`) and not excluded by `SANDBOX_ALLOWED_TOOLS`. `desktop_screenshot` is
+read-only, while `desktop_click`, `desktop_type`, `desktop_hotkey`, and
+`desktop_scroll` require fleet approval permits in fleet mode. This optional
+feature requires Rust 1.88 or later because its Wayland capture dependency uses
+language/library features stabilized in that toolchain. On Linux, building
+with `--features desktop` requires X11/Wayland/PipeWire/EGL development libraries
+(`libxdo-dev`, `libxcb1-dev`, `libxrandr-dev`, `libdbus-1-dev`,
+`libpipewire-0.3-dev`, `libwayland-dev`, `libgbm-dev`, `libdrm-dev`,
+`libegl1-mesa-dev`, `libclang-dev`, `pkg-config`).
 
 ## Local build and tests
 
@@ -89,6 +114,8 @@ cargo test --manifest-path rust/Cargo.toml --locked
 cargo build --manifest-path rust/Cargo.toml --locked
 cargo test --manifest-path rust/Cargo.toml --locked --features browser
 cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features browser -- -D warnings
+cargo test --manifest-path rust/Cargo.toml --locked --features desktop
+cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features desktop -- -D warnings
 ```
 
 The `rust-harness-smoke` script uses the Harness `MCPSandboxClient` to validate
