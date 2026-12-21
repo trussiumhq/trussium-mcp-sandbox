@@ -20,8 +20,9 @@ export SANDBOX_APPROVAL_STATE_PATH="$HOME/.local/share/trussium-mcp-sandbox/appr
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_NODE_TAGS="linux"
 export SANDBOX_NODE_POLICY="ask-first"
-# Optional: advertise the node via mDNS/DNS-SD (disabled by default).
-export SANDBOX_MDNS_ENABLED=true
+# Rust advertises automatically once SANDBOX_NODE_ID and a bearer token are set.
+# Set this explicitly only to override the default behavior.
+# export SANDBOX_MDNS_ENABLED=true
 export SANDBOX_MDNS_HOSTNAME="worker-1" # defaults to the system hostname
 # Optional: select one private LAN interface on multi-homed computers.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
@@ -50,6 +51,9 @@ account.
 
 To run the Rust port from the repository root, keep the same node environment
 variables and start it with `cargo run --release --manifest-path rust/Cargo.toml`.
+The variables must be exported in the same shell that starts the process; a
+successful build does not configure the running server. If startup says
+`SANDBOX_NODE_ID is not configured`, set the ID and token before running it.
 For Rust desktop control, build with `--features desktop` and set
 `SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
 Generate a different approval secret for every node; the example creates 48
@@ -71,9 +75,11 @@ the Harness registration to revoke/replace access.
 
 ## Optional local-network discovery
 
-mDNS/DNS-SD advertising is disabled by default. To advertise a node on the same
-local link as the Harness, set `SANDBOX_MDNS_ENABLED=true`; keep the stable
-`SANDBOX_NODE_ID` and a node bearer token configured. The service type is
+mDNS/DNS-SD advertising is automatic for Rust fleet nodes when a stable
+`SANDBOX_NODE_ID` and a node bearer token are configured. Standalone servers
+without a node ID stay quiet. Set `SANDBOX_MDNS_ENABLED=false` to disable
+advertising, or `true` to explicitly enable it (a stable node ID and token are
+still required). The service type is
 `_trussium-mcp._tcp.local.`. The record contains only node ID, friendly hostname,
 HTTP or HTTPS scheme, port, and capability hints. DNS-SD also supplies a unique
 resolvable endpoint hostname whose label includes a stable digest of the node

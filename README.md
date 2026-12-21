@@ -215,6 +215,15 @@ tokens, approval secrets, workspace paths, or allowlists. Discovery does not
 authenticate or authorize a node: the Harness must explicitly connect and
 authenticate `/node/info` and MCP requests using the node credential.
 
+When running Rust from source, export `SANDBOX_NODE_ID`, `MCP_SANDBOX_TOKEN`,
+`SANDBOX_NODE_TOKEN` (the same token value), and, for fleet mutations,
+`SANDBOX_FLEET_APPROVAL_SECRET` in the shell that starts `cargo run`. If startup
+reports that `SANDBOX_NODE_ID` is not configured, those variables were not
+present in the server process environment. The Harness discovers the node by
+its mDNS hostname; no IP address needs to be entered or shared. The node token
+and approval secret still need to be entered into the Harness's local Fleet
+settings so it can authenticate and authorize requests.
+
 `SANDBOX_MDNS_HOSTNAME` selects the hostname used by both the advertisement and
 authenticated node identity (default: system hostname). The legacy
 `SANDBOX_DISCOVERY_HOSTNAME` remains a fallback when the new variable is unset.
