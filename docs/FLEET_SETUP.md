@@ -89,9 +89,10 @@ endpoint hostname for network requests and TLS verification. Configure
 listener serve HTTPS; mDNS reflects this listener configuration automatically.
 The certificate must be trusted by the Harness and include the DNS-SD endpoint
 hostname in its subject alternative names (SAN). `SANDBOX_DISCOVERY_INTERFACE`
-can scope advertising to one local IPv4
-address (not an interface name). Address records refresh every 30 seconds
-without changing the stable node ID. A host
+can select the private LAN IPv4 address placed in the service record (not an
+interface name). Zeroconf keeps its multicast listener on its normal interface
+set so local DNS-SD packets are received on macOS and BSD hosts. Address records
+refresh every 30 seconds without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
@@ -183,6 +184,105 @@ explicit acknowledgement before sending credentials over HTTP. Use a trusted
 HTTPS certificate for protected transport. If discovery is blocked, enter the
 endpoint manually in Fleet Settings; manual connection still authenticates the
 node before saving.
+
+## Two-computer Wi-Fi smoke test
+
+Use this procedure to validate one Harness computer and one Sandbox computer on
+the same Wi-Fi link. Keep the access point powered on; its internet uplink may
+be disconnected. Do not use Docker bridge networking for this test because
+bridges may not pass link-local multicast. Use a disposable workspace and a
+temporary node ID and credentials.
+
+Install the Sandbox from its source repository on the second computer (Python
+3.12 or newer):
+
+```bash
+git clone https://github.com/trussiumhq/trussium-mcp-sandbox.git
+cd trussium-mcp-sandbox
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e .
+```
+
+In that terminal, configure a test node and a disposable workspace. Keep the
+generated token and approval secret available to enter into Harness Settings;
+do not put them in source control, screenshots, or chat:
+
+```bash
+export SANDBOX_NODE_ID="lan-smoke-node-1"
+export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
+export SANDBOX_FLEET_APPROVAL_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+export SANDBOX_APPROVAL_STATE_PATH="$HOME/.local/share/trussium-lan-smoke/approval-nonces.sqlite3"
+export WORKSPACE_ROOT="$HOME/trussium-lan-smoke"
+export SANDBOX_ALLOWED_TOOLS="read_file,write_file"
+export SANDBOX_MDNS_ENABLED=true
+export SANDBOX_MDNS_HOSTNAME="lan-smoke-node-1"
+export HOST=0.0.0.0
+export PORT=8080
+mkdir -p "$WORKSPACE_ROOT" "$(dirname "$SANDBOX_APPROVAL_STATE_PATH")"
+.venv/bin/trussium-mcp-sandbox
+```
+
+On Windows, create the virtual environment and install from PowerShell:
+
+```powershell
+git clone https://github.com/trussiumhq/trussium-mcp-sandbox.git
+Set-Location trussium-mcp-sandbox
+py -3.12 -m venv .venv
+.\.venv\Scripts\python -m pip install -e .
+```
+
+Then set the same variables in that PowerShell session (`$env:NAME = "value"`),
+create the workspace and approval-state parent directories, and start
+`.\.venv\Scripts\trussium-mcp-sandbox.exe`. Generate each secret locally with
+`py -c "import secrets; print(secrets.token_urlsafe(32))"`; use 48 bytes for
+`SANDBOX_FLEET_APPROVAL_SECRET`. Set `HOST` to `0.0.0.0`, `PORT` to `8080`,
+`SANDBOX_MDNS_ENABLED` to `true`, and set `SANDBOX_NODE_TOKEN` to the same value
+as `MCP_SANDBOX_TOKEN`.
+
+For a repeatable PowerShell setup, configure and start the service in the same
+session:
+
+```powershell
+$env:SANDBOX_NODE_ID = "lan-smoke-node-1"
+$env:MCP_SANDBOX_TOKEN = py -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:SANDBOX_NODE_TOKEN = $env:MCP_SANDBOX_TOKEN
+$env:SANDBOX_FLEET_APPROVAL_SECRET = py -c "import secrets; print(secrets.token_urlsafe(48))"
+$env:SANDBOX_APPROVAL_STATE_PATH = "$HOME\AppData\Local\trussium-lan-smoke\approval-nonces.sqlite3"
+$env:WORKSPACE_ROOT = "$HOME\trussium-lan-smoke"
+$env:SANDBOX_ALLOWED_TOOLS = "read_file,write_file"
+$env:SANDBOX_MDNS_ENABLED = "true"
+$env:SANDBOX_MDNS_HOSTNAME = "lan-smoke-node-1"
+$env:HOST = "0.0.0.0"
+$env:PORT = "8080"
+New-Item -ItemType Directory -Force $env:WORKSPACE_ROOT | Out-Null
+New-Item -ItemType Directory -Force (Split-Path $env:SANDBOX_APPROVAL_STATE_PATH) | Out-Null
+& .\.venv\Scripts\trussium-mcp-sandbox.exe
+```
+
+On the Harness computer, enable discovery under **Settings → Fleet**, scan,
+check the advertised hostname and node ID, then explicitly connect with the
+second computer's token and approval secret. If using HTTP, acknowledge the
+plaintext warning only on a trusted private network. Select that node under
+**Run on computer** and submit this harmless write action:
+
+> Create `lan-smoke-result.txt` in the selected Sandbox workspace with the exact
+> contents `approved LAN test`.
+
+Keep approval mode set to **Ask first** and approve the `write_file` action only
+after confirming the selected node ID. Verify the file on the second computer.
+Stop the Sandbox and confirm the node goes offline and a later action fails
+closed without being sent to a different node. Then disconnect the node, remove
+the disposable workspace, and rotate both temporary credentials if the network
+was shared or untrusted.
+
+This procedure proves behavior only for the tested OS, Wi-Fi access point, and
+firewall configuration. To test gateway-off operation, disconnect the access
+point's internet uplink while keeping its Wi-Fi radio and local peer traffic
+enabled, then repeat discovery and the approved action. For multicast-blocked or
+client-isolated networks, confirm the Harness explains the discovery failure
+and use manual endpoint entry as the fallback; those network configurations
+must be recorded separately.
 
 ## Fleet approval preview
 

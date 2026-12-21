@@ -264,6 +264,21 @@ def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
     advertiser.close()
 
 
+def test_selected_advertised_address_does_not_bind_multicast_listener(
+    monkeypatch: Any,
+) -> None:
+    _configure_node(monkeypatch)
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+
+    zc = _FakeZeroconf.instances[-1]
+    assert "interfaces" not in zc.kwargs
+    assert zc.kwargs["ip_version"].name == "V4Only"
+    assert zc.registered[0].addresses == [b"\xc0\xa8\x01\x2a"]
+    advertiser.close()
+
+
 def test_no_private_lan_address_fails_advertisement_safely(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
@@ -317,41 +332,43 @@ def test_multicast_start_failure_does_not_take_down_sandbox(
         assert client.get("/health/live").json() == {"status": "ok"}
 
 
-def test_zeroconf_lifecycle_runs_outside_asyncio_loop(monkeypatch: Any, tmp_path: Any) -> None:
-    calls: list[str] = []
-    refreshed = threading.Event()
+def test_advertiser_lifecycle_runs_outside_asyncio_event_loop(
+    monkeypatch: Any, tmp_path: Any
+) -> None:
+    """Synchronous Zeroconf operations must not block FastAPI's lifespan loop."""
 
-    def record_thread(method: str) -> None:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            calls.append(method)
-        else:
-            calls.append(f"{method}-on-event-loop")
+    class ThreadCheckingAdvertiser:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.refreshed = threading.Event()
 
-    class ThreadCheckedAdvertiser:
+        def _record(self, operation: str) -> None:
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                self.calls.append(operation)
+            else:
+                raise AssertionError(f"{operation} ran on the asyncio event loop")
+
         def start(self) -> None:
-            record_thread("start")
+            self._record("start")
 
         def refresh(self) -> bool:
-            record_thread("refresh")
-            refreshed.set()
-            return False
+            self._record("refresh")
+            self.refreshed.set()
+            return True
 
         def close(self) -> None:
-            record_thread("close")
+            self._record("close")
 
-    monkeypatch.setattr(
-        app_module, "configured_advertiser", lambda **_kwargs: ThreadCheckedAdvertiser()
-    )
-    monkeypatch.setattr(app_module, "DISCOVERY_REFRESH_SECONDS", 0.01)
+    advertiser = ThreadCheckingAdvertiser()
     monkeypatch.setenv("SANDBOX_MDNS_ENABLED", "true")
+    monkeypatch.setenv("PORT", "18080")
+    monkeypatch.setattr(app_module, "_DISCOVERY_REFRESH_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(app_module, "configured_advertiser", lambda **_kwargs: advertiser)
 
     with TestClient(app_module.create_app(workspace_root=tmp_path)) as client:
         assert client.get("/health/live").json() == {"status": "ok"}
-        assert refreshed.wait(timeout=2), "periodic discovery refresh did not run"
+        assert advertiser.refreshed.wait(timeout=1)
 
-    assert "start" in calls
-    assert "refresh" in calls
-    assert "close" in calls
-    assert not any(call.endswith("-on-event-loop") for call in calls)
+    assert advertiser.calls == ["start", "refresh", "close"]

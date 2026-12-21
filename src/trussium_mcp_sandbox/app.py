@@ -31,7 +31,7 @@ from trussium_mcp_sandbox.mcp import BROWSER_TOOL_NAMES, create_mcp_router
 from trussium_mcp_sandbox.workspace import WorkspaceToolbox
 
 logger = logging.getLogger(__name__)
-DISCOVERY_REFRESH_SECONDS = 30
+_DISCOVERY_REFRESH_INTERVAL_SECONDS = 30
 
 
 @lru_cache(maxsize=1)
@@ -114,9 +114,18 @@ def create_app(
                         logger.debug("Unable to clean up failed LAN advertiser", exc_info=True)
                 advertiser = None
 
+        refresh_stop = asyncio.Event()
+
         async def refresh_advertisement() -> None:
-            while True:
-                await asyncio.sleep(DISCOVERY_REFRESH_SECONDS)
+            while not refresh_stop.is_set():
+                try:
+                    await asyncio.wait_for(
+                        refresh_stop.wait(), timeout=_DISCOVERY_REFRESH_INTERVAL_SECONDS
+                    )
+                except TimeoutError:
+                    pass
+                if refresh_stop.is_set():
+                    return
                 if advertiser is not None and advertiser_started:
                     try:
                         await asyncio.to_thread(advertiser.refresh)
@@ -128,7 +137,9 @@ def create_app(
             yield
         finally:
             if refresh_task is not None:
-                refresh_task.cancel()
+                # Let any synchronous refresh already running in a worker
+                # finish before unregistering and closing the Zeroconf client.
+                refresh_stop.set()
                 try:
                     await refresh_task
                 except asyncio.CancelledError:
