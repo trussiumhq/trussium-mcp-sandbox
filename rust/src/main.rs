@@ -46,7 +46,7 @@ const MAX_FILE_BYTES: usize = 1_048_576;
 const MAX_OUTPUT_BYTES: usize = 32_768;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_APPROVAL_TTL: u64 = 60;
-const DEFAULT_NODE_TOOLS: &[&str] = &["read_file", "search_files"];
+const DEFAULT_NODE_TOOLS: &[&str] = &["get_workspace_info", "read_file", "search_files"];
 #[cfg(feature = "desktop")]
 const DESKTOP_TOOL_NAMES: &[&str] = &[
     "desktop_screenshot",
@@ -54,6 +54,8 @@ const DESKTOP_TOOL_NAMES: &[&str] = &[
     "desktop_type",
     "desktop_hotkey",
     "desktop_scroll",
+    "app_list_windows",
+    "app_focus",
 ];
 
 type HmacSha256 = Hmac<Sha256>;
@@ -487,6 +489,7 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
     }
     #[allow(unused_mut)]
     let mut known = Vec::from([
+        "get_workspace_info",
         "read_file",
         "write_file",
         "edit_file",
@@ -555,11 +558,23 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
         }
     }
     let result: Result<Value, String> = match name {
+        "get_workspace_info" => {
+            Ok(json!({"working_directory": state.root_path.display().to_string()}))
+        }
         "read_file" => read_file(&state.workspace, &args),
         "write_file" => write_file(&state.workspace, &args),
         "edit_file" => edit_file(&state.workspace, &args),
         "search_files" => search_files(&state.workspace, &args),
         "run_command" => run_command(&state.root_path, &args).await,
+        #[cfg(feature = "desktop")]
+        "app_list_windows" => state.desktop.list_windows().await,
+        #[cfg(feature = "desktop")]
+        "app_focus" => {
+            state
+                .desktop
+                .focus_app(args["app_name"].as_str().unwrap())
+                .await
+        }
         #[cfg(feature = "browser")]
         "browser_navigate" => state.browser.navigate(args["url"].as_str().unwrap()).await,
         #[cfg(feature = "browser")]
@@ -711,7 +726,11 @@ fn requires_approval(name: &str) -> bool {
             {
                 matches!(
                     name,
-                    "desktop_click" | "desktop_type" | "desktop_hotkey" | "desktop_scroll"
+                    "desktop_click"
+                        | "desktop_type"
+                        | "desktop_hotkey"
+                        | "desktop_scroll"
+                        | "app_focus"
                 )
             }
             #[cfg(not(feature = "desktop"))]
@@ -724,6 +743,7 @@ fn requires_approval(name: &str) -> bool {
 fn tool_specs(state: &AppState) -> Vec<Value> {
     #[allow(unused_mut)]
     let mut all = vec![
+        json!({"name":"get_workspace_info","description":"Return the configured workspace working directory without executing a shell command.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
         json!({"name":"read_file","description":"Read lines from a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"start_line":{"type":"integer","minimum":1,"default":1},"end_line":{"type":"integer","minimum":1,"maximum":2000,"default":200}},"required":["path"],"additionalProperties":false}}),
         json!({"name":"write_file","description":"Write a file inside the workspace.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"content":{"type":"string"},"overwrite":{"type":"boolean","default":false},},"required":["path","content"],"additionalProperties":false}}),
         json!({"name":"edit_file","description":"Replace target text inside a workspace file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":512},"target":{"type":"string","minLength":1},"replacement":{"type":"string"}},"required":["path","target","replacement"],"additionalProperties":false}}),
@@ -753,6 +773,8 @@ fn tool_specs(state: &AppState) -> Vec<Value> {
             json!({"name":"desktop_type","description":"Type text into the currently focused native OS application.","inputSchema":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":4000}},"required":["text"],"additionalProperties":false}}),
             json!({"name":"desktop_hotkey","description":"Press a key combination (e.g. ['cmd', 's']) on the native OS.","inputSchema":{"type":"object","properties":{"keys":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":5}},"required":["keys"],"additionalProperties":false}}),
             json!({"name":"desktop_scroll","description":"Scroll vertically or horizontally on the native OS desktop.","inputSchema":{"type":"object","properties":{"delta_x":{"type":"integer","minimum":-5000,"maximum":5000,"default":0},"delta_y":{"type":"integer","minimum":-5000,"maximum":5000,"default":500}},"additionalProperties":false}}),
+            json!({"name":"app_list_windows","description":"List visible native application windows on this computer.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}}),
+            json!({"name":"app_focus","description":"Launch or bring a native application to the foreground.","inputSchema":{"type":"object","properties":{"app_name":{"type":"string","minLength":1,"maxLength":256}},"required":["app_name"],"additionalProperties":false}}),
         ]);
     }
     all.into_iter()
@@ -1166,6 +1188,7 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         .as_object()
         .ok_or_else(|| "arguments must be an object".to_string())?;
     let allowed: &[&str] = match name {
+        "get_workspace_info" => &[],
         "read_file" => &["path", "start_line", "end_line"],
         "write_file" => &["path", "content", "overwrite"],
         "edit_file" => &["path", "target", "replacement"],
@@ -1199,12 +1222,23 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "desktop_hotkey" => &["keys"],
         #[cfg(feature = "desktop")]
         "desktop_scroll" => &["delta_x", "delta_y"],
+        #[cfg(feature = "desktop")]
+        "app_list_windows" => &[],
+        #[cfg(feature = "desktop")]
+        "app_focus" => &["app_name"],
         _ => return Err(format!("unknown tool: {name}")),
     };
     if let Some(extra) = object.keys().find(|key| !allowed.contains(&key.as_str())) {
         return Err(format!("invalid arguments: unexpected field `{extra}`"));
     }
     match name {
+        "get_workspace_info" => {}
+        #[cfg(feature = "desktop")]
+        "app_list_windows" => {}
+        #[cfg(feature = "desktop")]
+        "app_focus" => {
+            required_string(args, "app_name", 256)?;
+        }
         "read_file" => {
             required_string(args, "path", 512)?;
             let _ = uint_arg(args, "start_line", 1, 1, u64::MAX)?;
@@ -1697,6 +1731,30 @@ mod tests {
                 .iter()
                 .any(|t| t["name"] == "read_file")
         );
+        assert!(
+            body["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|t| t["name"] == "get_workspace_info")
+        );
+    }
+
+    #[tokio::test]
+    async fn get_workspace_info_returns_canonical_workspace_without_shell() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("secret"), false));
+        let (_, response) = request(
+            app,
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_workspace_info","arguments":{}}}),
+        )
+        .await;
+        assert_eq!(
+            response["result"]["structuredContent"]["working_directory"],
+            root.path().display().to_string()
+        );
     }
 
     #[cfg(feature = "browser")]
@@ -1841,10 +1899,12 @@ mod tests {
             "desktop_type",
             "desktop_hotkey",
             "desktop_scroll",
+            "app_focus",
         ] {
             assert!(requires_approval(name), "{name} must require approval");
         }
         assert!(!requires_approval("desktop_screenshot"));
+        assert!(!requires_approval("app_list_windows"));
 
         let (_, denied) = request(
             router(app_state),
@@ -1894,6 +1954,9 @@ mod tests {
 
         assert!(validate_args("desktop_scroll", &json!({"delta_x": 0, "delta_y": -300})).is_ok());
         assert!(validate_args("desktop_scroll", &json!({"delta_x": 0, "delta_y": 5001})).is_err());
+        assert!(validate_args("app_list_windows", &json!({})).is_ok());
+        assert!(validate_args("app_focus", &json!({"app_name": "Safari"})).is_ok());
+        assert!(validate_args("app_focus", &json!({"app_name": ""})).is_err());
     }
 
     #[tokio::test]
