@@ -93,6 +93,19 @@ impl BrowserSession {
     }
 
     async fn current_url(page: &Page) -> String {
+        // Chromium's target metadata can lag after same-document navigation
+        // (for example, SPA code calling history.replaceState). Read the live
+        // page location first so click results and browser-panel status match
+        // what the page actually displays.
+        let live_url = page
+            .evaluate_expression("window.location.href")
+            .await
+            .ok()
+            .and_then(|result| result.into_value::<String>().ok())
+            .filter(|url| !url.is_empty());
+        if let Some(url) = live_url {
+            return url;
+        }
         page.url().await.ok().flatten().unwrap_or_default()
     }
 

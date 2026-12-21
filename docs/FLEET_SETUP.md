@@ -115,13 +115,15 @@ advertisements when strict live-mDNS mode was enabled; the normal fixture-backed
 CI pass does not validate multicast. Physical-device Wi-Fi testing is still
 required, including a run with the internet gateway disconnected.
 
-The Python service can serve HTTPS directly when both TLS files are configured
-and the Harness host trusts the certificate. The Rust preview always advertises
-an HTTP listener endpoint and rejects those TLS settings. If a reverse proxy
-terminates TLS for Rust, connect manually to the proxy's HTTPS URL and ensure
-the Harness host trusts its certificate; mDNS does not currently advertise the
-proxy endpoint. Otherwise, restrict Rust HTTP to a trusted private network and
-acknowledge the Harness plaintext warning.
+Both Python and Rust services can serve HTTPS directly when both TLS files are
+configured and the Harness host trusts the certificate. Rust rejects a
+configuration that provides only one of the two files. Its mDNS record
+advertises the HTTPS scheme and Sandbox listener port; the certificate must
+include the unique DNS-SD endpoint hostname in its subject alternative names.
+If a reverse proxy terminates TLS for Rust, connect manually to the proxy's
+HTTPS URL because mDNS advertises the Sandbox listener, not the proxy endpoint.
+Without TLS, restrict HTTP to a trusted private network and acknowledge the
+Harness plaintext warning.
 
 mDNS uses local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251). It needs no
 internet gateway, cloud account, DNS server, or broad subnet scan. It normally
