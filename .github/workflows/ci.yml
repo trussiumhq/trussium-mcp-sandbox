@@ -60,6 +60,10 @@ jobs:
         env:
           TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
         run: python rust/scripts/harness_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+      - name: Exercise Rust HTTPS/TLS MCP through the Harness client
+        env:
+          TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
+        run: python rust/scripts/harness_tls_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
       - name: Exercise Rust fleet approval through the Harness client
         env:
           TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
