@@ -3,8 +3,10 @@ from __future__ import annotations
 import asyncio
 import socket
 import threading
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import ifaddr
 import pytest
 from fastapi.testclient import TestClient
 from zeroconf import ServiceInfo
@@ -47,6 +49,11 @@ def _configure_node(monkeypatch: Any, node_id: str = "studio-mac") -> None:
     monkeypatch.delenv("SANDBOX_TLS_KEYFILE", raising=False)
     _FakeZeroconf.instances.clear()
     monkeypatch.setattr(discovery, "Zeroconf", _FakeZeroconf)
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda: [_adapter("192.168.1.42")])
+
+
+def _adapter(*addresses: str) -> Any:
+    return SimpleNamespace(ips=[SimpleNamespace(is_IPv4=True, ip=address) for address in addresses])
 
 
 def test_advertisement_is_opt_in_and_never_contains_secrets(monkeypatch: Any) -> None:
@@ -142,10 +149,12 @@ def test_address_changes_refresh_same_node_record(monkeypatch: Any) -> None:
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
     addresses = ["192.168.1.42"]
 
-    def resolve(*_args: Any, **_kwargs: Any) -> list[tuple[Any, ...]]:
-        return [(2, 2, 0, "", (addresses[0], 0))]
+    monkeypatch.setattr(
+        ifaddr,
+        "get_adapters",
+        lambda: [_adapter(addresses[0])],
+    )
 
-    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     advertiser = discovery.configured_advertiser()
     assert advertiser is not None
     advertiser.start()
@@ -161,15 +170,88 @@ def test_address_changes_refresh_same_node_record(monkeypatch: Any) -> None:
     advertiser.close()
 
 
+def test_address_loss_withdraws_and_recovery_reregisters_stable_service(monkeypatch: Any) -> None:
+    _configure_node(monkeypatch)
+    monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
+    addresses = ["192.168.1.42"]
+
+    monkeypatch.setattr(
+        ifaddr,
+        "get_adapters",
+        lambda: [_adapter(addresses[0])] if addresses[0] else [],
+    )
+
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+    original = _FakeZeroconf.instances[-1].registered[0]
+    first_zeroconf = _FakeZeroconf.instances[-1]
+
+    addresses[0] = ""
+    assert advertiser.refresh() is True
+    assert first_zeroconf.unregistered == [original]
+    assert first_zeroconf.closed
+    assert advertiser.refresh() is False
+
+    addresses[0] = "192.168.1.43"
+    assert advertiser.refresh() is True
+    recovered = _FakeZeroconf.instances[-1].registered[0]
+    assert recovered.name == original.name
+    assert recovered.server == original.server
+    assert recovered.addresses == [b"\xc0\xa8\x01\x2b"]
+    advertiser.close()
+
+
+def test_advertisement_uses_enumerated_interfaces_without_dns(monkeypatch: Any) -> None:
+    _configure_node(monkeypatch)
+    monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
+    monkeypatch.setattr(
+        ifaddr,
+        "get_adapters",
+        lambda: [
+            _adapter("127.0.0.1", "169.254.4.2", "192.168.1.42", "8.8.8.8"),
+            _adapter("192.168.1.42"),
+        ],
+    )
+
+    def fail_dns(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("DNS unavailable")
+
+    monkeypatch.setattr(socket, "getaddrinfo", fail_dns)
+
+    addresses = discovery._lan_addresses()
+    assert addresses == [b"\xc0\xa8\x01\x2a"]
+
+    advertiser = discovery.configured_advertiser()
+    assert advertiser is not None
+    advertiser.start()
+    zc = _FakeZeroconf.instances[-1]
+    assert "interfaces" not in zc.kwargs
+    assert zc.kwargs["ip_version"].name == "V4Only"
+    assert zc.registered[0].addresses == [b"\xc0\xa8\x01\x2a"]
+    advertiser.close()
+
+
+def test_configured_interface_selects_only_that_enumerated_address(monkeypatch: Any) -> None:
+    _configure_node(monkeypatch)
+    monkeypatch.setattr(
+        ifaddr,
+        "get_adapters",
+        lambda: [_adapter("192.168.1.42", "10.0.0.9")],
+    )
+    assert discovery._lan_addresses("10.0.0.9") == [b"\x0a\x00\x00\x09"]
+    assert discovery._lan_addresses("192.168.1.99") == []
+
+
 def test_advertisement_uses_zeroconf_default_interfaces_when_unconfigured(
     monkeypatch: Any,
 ) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
     monkeypatch.setattr(
-        socket,
-        "getaddrinfo",
-        lambda *_args, **_kwargs: [(2, 2, 0, "", ("192.168.1.42", 0))],
+        ifaddr,
+        "get_adapters",
+        lambda: [_adapter("192.168.1.42")],
     )
 
     advertiser = discovery.configured_advertiser()
@@ -200,7 +282,7 @@ def test_selected_advertised_address_does_not_bind_multicast_listener(
 def test_no_private_lan_address_fails_advertisement_safely(monkeypatch: Any) -> None:
     _configure_node(monkeypatch)
     monkeypatch.delenv("SANDBOX_DISCOVERY_INTERFACE")
-    monkeypatch.setattr(socket, "getaddrinfo", lambda *_a, **_kw: [])
+    monkeypatch.setattr(ifaddr, "get_adapters", lambda: [_adapter("127.0.0.1")])
     advertiser = discovery.configured_advertiser()
     assert advertiser is not None
     with pytest.raises(OSError, match="No private LAN IPv4"):

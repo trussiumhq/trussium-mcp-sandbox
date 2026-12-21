@@ -31,13 +31,22 @@ trussium-mcp-sandbox
 Keep the generated credentials in a secret manager or protected environment
 file. Do not reuse either credential across nodes. The Harness can discover the
 node when both computers are on the same local network link and discovery is
-enabled. In Harness **Settings → Fleet**, enable LAN discovery, scan, select the
-node, and enter its bearer token and matching `SANDBOX_FLEET_APPROVAL_SECRET`.
+enabled. In Harness **Settings → Fleet**, enable LAN discovery; the Harness
+scans automatically while that settings section is open. Select a discovered
+node and enter its bearer token and matching `SANDBOX_FLEET_APPROVAL_SECRET`.
+Use **Scan local network** to rescan immediately after a network change.
 The Harness authenticates `/node/info`, checks the returned node ID and hostname
 against the advertised record, and only then saves the node credentials. The
 node is not selected for a run until the user chooses it separately. Use **Add a
 computer** to enter a private MCP endpoint manually when discovery is disabled
 or unavailable.
+
+In the broader Trussium platform, local mDNS is one edge discovery source for
+the Harness fleet view. It only finds nodes on the same multicast-enabled link;
+it is not a cloud registry, relay, or cross-network connection. A future remote
+fleet transport can feed the same explicit registration and trust flow, while
+LAN discovery remains usable without internet access or a Trussium Cloud
+account.
 Generate a different approval secret for every node; the example creates 48
 random bytes (above the 32-byte minimum). Treat both values as secrets: do not
 put them in source control, screenshots, or logs. The Harness and Sandbox must
@@ -87,6 +96,36 @@ refresh every 30 seconds without changing the stable node ID. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
+The Rust preview enumerates active, non-point-to-point local network
+interfaces directly to select private IPv4 addresses; it does not resolve the
+machine hostname through a DNS server to find its LAN address. The Python
+implementation also enumerates local adapters directly through `ifaddr`, so
+advertising does not depend on hostname resolution. The friendly hostname is an
+identity label, while DNS-SD supplies a separate `.local` endpoint. On
+multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the intended LAN
+for both the advertised address and multicast traffic.
+
+Rust logs that registration was queued separately from a confirmed multicast
+announcement. A log stating that the Trussium service was announced on an
+interface confirms the local daemon sent it; daemon errors are reported during
+the periodic refresh. A queued registration or absence of an error does not
+prove that another device can receive it. Verify discovery from the Harness on
+the same LAN; multicast filters and client isolation can still block delivery.
+The GitHub-hosted Ubuntu runner used for current CI did not receive the two
+advertisements when strict live-mDNS mode was enabled; the normal fixture-backed
+CI pass does not validate multicast. Physical-device Wi-Fi testing is still
+required, including a run with the internet gateway disconnected.
+
+Both Python and Rust services can serve HTTPS directly when both TLS files are
+configured and the Harness host trusts the certificate. Rust rejects a
+configuration that provides only one of the two files. Its mDNS record
+advertises the HTTPS scheme and Sandbox listener port; the certificate must
+include the unique DNS-SD endpoint hostname in its subject alternative names.
+If a reverse proxy terminates TLS for Rust, connect manually to the proxy's
+HTTPS URL because mDNS advertises the Sandbox listener, not the proxy endpoint.
+Without TLS, restrict HTTP to a trusted private network and acknowledge the
+Harness plaintext warning.
+
 mDNS uses local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251). It needs no
 internet gateway, cloud account, DNS server, or broad subnet scan. It normally
 does not cross routers or VLANs. Wi-Fi client isolation, multicast filtering,
@@ -95,6 +134,16 @@ networking can prevent announcements from reaching the Harness; those setups
 are not verified by this feature. Keep the Sandbox TCP listener reachable from
 the Harness on the configured port (8080 by default).
 
+Service discovery does not configure hostname resolution on the Harness host.
+After receiving the DNS-SD record, the Harness HTTP client asks the host OS to
+resolve the advertised `.local` endpoint. On Linux, an mDNS-capable resolver
+(for example systemd-resolved or Avahi/NSS) must be enabled; some minimal
+distributions do not resolve `.local` names by default. macOS includes Bonjour
+resolution, subject to local-network privacy permissions. On Windows, confirm
+the active network profile and firewall allow local multicast and `.local`
+resolution. If the endpoint name does not resolve, configure the OS resolver
+or add the reachable node IP manually in Harness → Settings → Fleet.
+
 Allow the Sandbox process and local-link UDP 5353 through the host firewall.
 Also allow inbound TCP on the configured Sandbox port, restricted to the
 trusted LAN where possible:
@@ -102,6 +151,13 @@ trusted LAN where possible:
 - **macOS:** In System Settings → Network → Firewall → Options, allow incoming
   connections for the Python/Trussium Sandbox process. Keep local-network
   multicast enabled.
+
+  On macOS 15 and later, Bonjour is subject to Local Network privacy. Apple
+  automatically allows command-line tools launched from Terminal or SSH, so a
+  Sandbox started that way may not appear in **System Settings → Privacy &
+  Security → Local Network**. For packaged processes requiring consent, macOS
+  attributes the request to its responsible app. See [Apple’s local network
+  privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
 - **Windows:** In an elevated PowerShell, replace `192.168.1.0/24` with the
   trusted LAN CIDR and `8080` with the configured port:
 
@@ -239,7 +295,9 @@ missing or mismatched permit. The node still enforces
 beyond its local policy. This approval flow is in preview. Local Harness mode
 remains compatible and does not require fleet permits.
 
-Discovery is opt-in, on-demand, and link-local. DNS-SD advertises only the node
+Discovery is opt-in and link-local. Once enabled, the Harness refreshes records
+when Fleet Settings opens and periodically while that panel remains open; the
+user can also request an immediate scan. DNS-SD advertises only the node
 ID, hostname, port, transport scheme, and capability hints—never credentials or
 workspace paths. The information is unauthenticated and can be spoofed; it does
 not grant access. The Harness verifies the selected node with its bearer token
@@ -270,10 +328,18 @@ private network. Discovery itself does not provide encryption or authentication.
 ## Tool permissions
 
 Fleet nodes (`SANDBOX_NODE_ID` is set) start with a restricted allowlist for
-read-only files and browser actions. Set `SANDBOX_ALLOWED_TOOLS` to an explicit
+read-only workspace information, files, and browser actions. The
+`get_workspace_info` tool returns the canonical `WORKSPACE_ROOT` for requests
+such as `pwd` without executing a shell. Set `SANDBOX_ALLOWED_TOOLS` to an explicit
 comma-separated list when additional tools are intended. That list replaces
 the default fleet allowlist, so include every tool the node should expose.
 Grant write, edit, and shell tools only to nodes that need them.
+
+If the Harness reports that `get_workspace_info` is unavailable, update the
+Sandbox package on that host and restart the service. If the host sets
+`SANDBOX_ALLOWED_TOOLS`, add `get_workspace_info` to that list; the Harness
+refresh should then show it under the node's allowed tools. Do not enable
+`run_command` just to answer `pwd`.
 
 Desktop controls require both the explicit capability opt-in and corresponding
 allowlist entries:

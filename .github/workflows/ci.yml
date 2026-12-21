@@ -10,6 +10,107 @@ permissions:
   contents: read
 
 jobs:
+  rust-platform:
+    name: Rust compile and tests (${{ matrix.os }})
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - run: cargo build --manifest-path rust/Cargo.toml --locked
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked
+      - run: cargo build --manifest-path rust/Cargo.toml --locked
+      - uses: actions/checkout@v7
+        with:
+          repository: trussiumhq/trussium-agent-harness
+          path: trussium-agent-harness
+          ref: 339814d10fa10c7a28ac54139ca2c629bc36c324
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      # The Harness app registers its audio upload route at startup, which
+      # requires python-multipart even when audio transcription is not used.
+      - run: python -m pip install --disable-pip-version-check -e . -e ./trussium-agent-harness python-multipart
+      - name: Exercise Rust MCP through the Harness client
+        env:
+          TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
+        run: python rust/scripts/harness_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+      - name: Exercise Rust HTTPS/TLS MCP through the Harness client
+        env:
+          TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
+        run: python rust/scripts/harness_tls_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+      - name: Exercise Rust fleet approval through the Harness client
+        env:
+          TRUSSIUM_HARNESS_SRC: ${{ github.workspace }}/trussium-agent-harness/src
+        run: python rust/scripts/harness_approval_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+      - name: Exercise two-node Rust discovery and selected-node routing through Harness
+        env:
+          TRUSSIUM_REQUIRE_LIVE_MDNS: "0"
+        run: python rust/scripts/harness_two_node_discovery_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
+      - name: Exercise Rust token rotation and offline fail-closed behavior through Harness
+        run: python rust/scripts/harness_fail_closed_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
+      - name: Benchmark Rust vs Python parity
+        run: python rust/scripts/benchmark_parity.py rust/target/debug/trussium-mcp-sandbox-rs
+
+  rust-browser:
+    name: Rust Chromium browser contract
+    # Pin to a Playwright-supported image; ubuntu-latest moved to 26.04.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install Chromium for the Rust CDP backend
+        run: |
+          npm install --no-save playwright@1.56.1
+          npx playwright install --with-deps chromium
+          chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) -perm -u+x -print -quit)"
+          test -n "$chrome_path"
+          echo "SANDBOX_CHROME_PATH=$chrome_path" >> "$GITHUB_ENV"
+      - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features browser -- -D warnings
+      - run: cargo test --manifest-path rust/Cargo.toml --locked --features browser
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --features browser
+      - run: python -m pip install --disable-pip-version-check websockets==15.0.1
+      - name: Exercise browser tools and authenticated screenshot stream
+        # GitHub-hosted Ubuntu runners restrict unprivileged user namespaces.
+        # This smoke test only visits its local fixture on an ephemeral runner.
+        env:
+          SANDBOX_CHROME_NO_SANDBOX: "1"
+        run: python rust/scripts/browser_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
+
   quality:
     runs-on: ubuntu-latest
     steps:
@@ -65,6 +166,18 @@ jobs:
           print("Compose + Playwright MCP smoke test passed:", len(names), "tools")
           PY
           docker compose down -v
+      - name: Build and smoke-test Dockerfile.rust
+        run: |
+          docker build -f Dockerfile.rust -t trussium-mcp-sandbox-rs:ci .
+          cid="$(docker run -d --rm -p 18080:8080 -e MCP_SANDBOX_TOKEN=ci-test-token trussium-mcp-sandbox-rs:ci)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health/live; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health/live
       - name: Provision kind cluster and verify deploy/kubernetes.yaml
         uses: helm/kind-action@v1
       - name: Load image and apply Kubernetes manifests

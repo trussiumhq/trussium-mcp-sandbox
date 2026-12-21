@@ -4,18 +4,18 @@ build-backend = "hatchling.build"
 
 [project]
 name = "trussium-mcp-sandbox"
-version = "0.10.2"
+version = "0.13.1"
 description = "Containerized coding and Playwright computer-use MCP server for Trussium."
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
 dependencies = [
     "fastapi>=0.115.0",
+    "ifaddr>=0.2.0",
     "pillow>=11.0.0",
     "pydantic>=2.10.0",
     "zeroconf>=0.132.0,<1.0.0",
     "uvicorn[standard]>=0.34.0",
-    "zeroconf>=0.132.0,<1.0",
 ]
 
 [project.optional-dependencies]

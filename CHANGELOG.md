@@ -2,6 +2,211 @@
 
 <!-- version list -->
 
+## v0.13.1 (2026-12-21)
+
+### Bug Fixes
+
+- **rust**: Report live browser URL after clicks
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+### Documentation
+
+- Correct Rust direct TLS support
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+### Testing
+
+- **rust**: Add HTTPS/TLS Harness smoke test to CI
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+
+## v0.13.0 (2026-12-21)
+
+### Features
+
+- **rust**: Add direct TLS support and Dockerfile.rust
+  ([#51](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/51),
+  [`a396d56`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a396d569403c7cb0025a1c2283d092dd1d19b6f7))
+
+
+## v0.12.0 (2026-12-21)
+
+### Features
+
+- **rust**: Add parity verification and benchmark harness
+  ([`5517160`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5517160be12e6faba4220101eb5b45ab5548afdc))
+
+
+## v0.11.0 (2026-12-20)
+
+### Bug Fixes
+
+- Keep sandbox alive when browser runtime is unsupported
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- Probe Chromium runtime availability before advertising browser capability
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **ci**: Allow chromium smoke on hosted runner
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **ci**: Install harness upload dependency for integration smoke
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **ci**: Pin browser smoke to supported Ubuntu
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Enumerate LAN interfaces without DNS
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Enumerate Python LAN interfaces directly
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Honor interface and token fallback
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Ignore inactive network interfaces
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Patch interface module in typed tests
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Report asynchronous mDNS state
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Start zeroconf outside event loop
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Withdraw stale LAN advertisements
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Await browser history navigation
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Replace unsupported browser key chord
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **typing**: Resolve mypy errors in optional playwright probe and test
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Build System
+
+- **rust**: Add optional chromium browser dependency
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Code Style
+
+- Format python files with ruff ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Format address enumeration test
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Continuous Integration
+
+- Set 25m timeout on rust-platform matrix
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Documentation
+
+- Clarify DNS-SD endpoint hostname and TLS
+  ([#45](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/45),
+  [`3bb979b`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3bb979b8d2490b07e6a6f3f1fc69ef271d5b3bd2))
+
+- Clarify live mDNS CI evidence ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Clarify automatic fleet refresh
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Clarify macOS CLI network access
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Note macOS local network privacy
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **discovery**: Record hosted runner multicast limit
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **fleet**: Clarify mDNS hostname resolver requirement
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **fleet**: Explain platform discovery boundary
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Describe optional chromium backend
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Features
+
+- Expose read-only workspace info to fleet nodes
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Add optional chromium browser backend
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **sandbox**: Add incremental Rust service preview
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **sandbox**: Add opt-in Rust LAN discovery
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+### Testing
+
+- **rust**: Exercise two-node discovery through harness
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Preserve browser history in typing smoke
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Strengthen parity and platform coverage
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Surface browser startup failure in smoke
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+- **rust**: Verify fleet auth rotation and fail closed
+  ([#49](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/49),
+  [`d84d7fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d84d7fb93418ef0dc5224579ac52da3da06a6fbc))
+
+
 ## v0.10.2 (2026-12-17)
 
 ### Bug Fixes
