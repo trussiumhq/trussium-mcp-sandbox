@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v0.13.1 (2026-12-21)
+
+### Bug Fixes
+
+- **rust**: Report live browser URL after clicks
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+### Documentation
+
+- Correct Rust direct TLS support
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+### Testing
+
+- **rust**: Add HTTPS/TLS Harness smoke test to CI
+  ([#52](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/52),
+  [`a948097`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a9480976f3126cf22d2b20076b8c2c778240c8e1))
+
+
 ## v0.13.0 (2026-12-21)
 
 ### Features
