@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.15.2 (2026-12-21)
+
+### Bug Fixes
+
+- **rust**: Explain LAN discovery startup state
+  ([#61](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/61),
+  [`911cc72`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/911cc72682d5112ef9c72477f4f45b08da6ee832))
+
+
 ## v0.15.1 (2026-12-21)
 
 ### Bug Fixes
