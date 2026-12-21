@@ -96,7 +96,9 @@ The certificate must be trusted by the Harness and include the DNS-SD endpoint
 hostname in its subject alternative names (SAN). `SANDBOX_DISCOVERY_INTERFACE`
 can scope advertising to one local IPv4
 address (not an interface name). Address records refresh every 30 seconds
-without changing the stable node ID. A host
+without changing the stable node ID. If the mDNS daemon reports an asynchronous
+error or disconnects, the Rust advertiser drops its stale handle and retries on
+a later refresh. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 

@@ -158,7 +158,9 @@ impl DiscoveryConfig {
 pub trait AdvertisementPublisher {
     type Handle;
     fn register(&self, advertisement: &ServiceAdvertisement) -> Result<Self::Handle, String>;
-    fn poll(&self, _handle: &Self::Handle) {}
+    fn poll(&self, _handle: &Self::Handle) -> Result<(), String> {
+        Ok(())
+    }
     fn update(
         &self,
         handle: &Self::Handle,
@@ -249,7 +251,7 @@ impl AdvertisementPublisher for MdnsSdPublisher {
         handle: &Self::Handle,
         advertisement: &ServiceAdvertisement,
     ) -> Result<(), String> {
-        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
+        drain_daemon_events(&handle.fullname, handle.monitor.as_ref())?;
         configure_daemon_interface(&handle.daemon, advertisement.interface)?;
         let info = Self::service_info(advertisement)?;
         handle
@@ -258,12 +260,12 @@ impl AdvertisementPublisher for MdnsSdPublisher {
             .map_err(|e| format!("mDNS refresh failed: {e}"))
     }
 
-    fn poll(&self, handle: &Self::Handle) {
-        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
+    fn poll(&self, handle: &Self::Handle) -> Result<(), String> {
+        drain_daemon_events(&handle.fullname, handle.monitor.as_ref())
     }
 
     fn unregister(&self, handle: Self::Handle) {
-        drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
+        let _ = drain_daemon_events(&handle.fullname, handle.monitor.as_ref());
         let _ = handle.daemon.unregister(&handle.fullname);
         let _ = handle.daemon.shutdown();
     }
@@ -271,20 +273,30 @@ impl AdvertisementPublisher for MdnsSdPublisher {
 
 /// Process a bounded number of asynchronous daemon events on the periodic refresh
 /// path. Never block the Sandbox request loop waiting for a multicast response.
-fn drain_daemon_events(fullname: &str, monitor: Option<&mdns_sd::Receiver<mdns_sd::DaemonEvent>>) {
+fn drain_daemon_events(
+    fullname: &str,
+    monitor: Option<&mdns_sd::Receiver<mdns_sd::DaemonEvent>>,
+) -> Result<(), String> {
     let Some(monitor) = monitor else {
-        return;
+        return Ok(());
     };
     for _ in 0..100 {
         match monitor.try_recv() {
             Ok(event) => {
+                if let mdns_sd::DaemonEvent::Error(error) = &event {
+                    return Err(format!("LAN mDNS daemon error: {error}"));
+                }
                 if let Some(message) = describe_daemon_event(event, fullname) {
                     eprintln!("{message}");
                 }
             }
-            Err(mdns_sd::TryRecvError::Empty | mdns_sd::TryRecvError::Disconnected) => break,
+            Err(mdns_sd::TryRecvError::Empty) => break,
+            Err(mdns_sd::TryRecvError::Disconnected) => {
+                return Err("LAN mDNS event monitor disconnected".into());
+            }
         }
     }
+    Ok(())
 }
 
 fn describe_daemon_event(event: mdns_sd::DaemonEvent, fullname: &str) -> Option<String> {
@@ -371,12 +383,23 @@ impl<P: AdvertisementPublisher> Advertiser<P> {
             self.current = Some(next);
             return Ok(true);
         }
-        self.publisher.poll(self.handle.as_ref().unwrap());
+        if let Err(error) = self.publisher.poll(self.handle.as_ref().unwrap()) {
+            if let Some(handle) = self.handle.take() {
+                self.publisher.unregister(handle);
+            }
+            self.current = None;
+            return Err(error);
+        }
         if self.current.as_ref() == Some(&next) {
             return Ok(false);
         }
-        self.publisher
-            .update(self.handle.as_ref().unwrap(), &next)?;
+        if let Err(error) = self.publisher.update(self.handle.as_ref().unwrap(), &next) {
+            if let Some(handle) = self.handle.take() {
+                self.publisher.unregister(handle);
+            }
+            self.current = None;
+            return Err(error);
+        }
         self.current = Some(next);
         Ok(true)
     }
@@ -532,6 +555,7 @@ mod tests {
         registered: Vec<ServiceAdvertisement>,
         updated: Vec<ServiceAdvertisement>,
         unregistered: usize,
+        poll_error: bool,
     }
 
     struct FakePublisher(std::sync::Arc<std::sync::Mutex<FakeEvents>>);
@@ -558,6 +582,14 @@ mod tests {
         ) -> Result<(), String> {
             self.0.lock().unwrap().updated.push(record.clone());
             Ok(())
+        }
+        fn poll(&self, _handle: &Self::Handle) -> Result<(), String> {
+            let mut events = self.0.lock().unwrap();
+            if std::mem::take(&mut events.poll_error) {
+                Err("simulated mDNS daemon failure".into())
+            } else {
+                Ok(())
+            }
         }
         fn unregister(&self, _handle: Self::Handle) {
             self.0.lock().unwrap().unregistered += 1;
@@ -596,6 +628,34 @@ mod tests {
         assert_eq!(events.registered[0].instance, events.registered[1].instance);
         assert_eq!(events.registered[0].host, events.registered[1].host);
         assert_eq!(events.registered[1].addresses, vec![changed_ip]);
+    }
+
+    #[test]
+    fn advertiser_discards_failed_registration_handle_and_retries_same_address() {
+        let (publisher, events) = FakePublisher::new();
+        let mut advertiser = Advertiser::new(publisher);
+        let config = DiscoveryConfig {
+            node_id: "node-retry".into(),
+            hostname: "worker.local".into(),
+            port: 8080,
+            interface: None,
+            capabilities: vec!["mcp".into()],
+            scheme: "http".into(),
+        };
+        let address = Ipv4Addr::new(192, 168, 1, 10);
+
+        advertiser.start(&config, vec![address]).unwrap();
+        events.lock().unwrap().poll_error = true;
+        assert_eq!(
+            advertiser.refresh(&config, vec![address]),
+            Err("simulated mDNS daemon failure".into())
+        );
+        assert_eq!(events.lock().unwrap().unregistered, 1);
+
+        assert!(advertiser.refresh(&config, vec![address]).unwrap());
+        let events = events.lock().unwrap();
+        assert_eq!(events.registered.len(), 2);
+        assert_eq!(events.registered[0], events.registered[1]);
     }
 
     #[test]
