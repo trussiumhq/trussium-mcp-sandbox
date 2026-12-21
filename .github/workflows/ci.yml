@@ -127,7 +127,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
-            libpipewire-0.3-dev libclang-dev pkg-config
+            libpipewire-0.3-dev libwayland-dev libgbm-dev libdrm-dev \
+            libclang-dev pkg-config
       - run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features desktop -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked --features desktop

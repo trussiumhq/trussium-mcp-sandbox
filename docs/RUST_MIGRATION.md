@@ -88,7 +88,8 @@ read-only, while `desktop_click`, `desktop_type`, `desktop_hotkey`, and
 `desktop_scroll` require fleet approval permits in fleet mode. On Linux, building
 with `--features desktop` requires X11/Wayland/PipeWire development libraries
 (`libxdo-dev`, `libxcb1-dev`, `libxrandr-dev`, `libdbus-1-dev`,
-`libpipewire-0.3-dev`, `libclang-dev`, `pkg-config`).
+`libpipewire-0.3-dev`, `libwayland-dev`, `libgbm-dev`, `libdrm-dev`,
+`libclang-dev`, `pkg-config`).
 
 ## Local build and tests
 
