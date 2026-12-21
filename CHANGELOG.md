@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.15.1 (2026-12-21)
+
+### Bug Fixes
+
+- **rust**: Retry LAN discovery after daemon errors
+  ([#59](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/59),
+  [`027d6da`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/027d6daf59415bab4a354de74372fa05883a9aff))
+
+
 ## v0.15.0 (2026-12-21)
 
 ### Chores
