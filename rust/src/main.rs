@@ -1492,15 +1492,8 @@ fn hostname() -> String {
         .unwrap_or_else(|_| "localhost".into())
 }
 fn configured_discovery_hostname() -> String {
-    let value = env::var("SANDBOX_MDNS_HOSTNAME")
-        .or_else(|_| env::var("SANDBOX_DISCOVERY_HOSTNAME"))
-        .unwrap_or_else(|_| hostname());
-    let host = value.trim().trim_end_matches('.').to_ascii_lowercase();
-    if host.ends_with(".local") {
-        host
-    } else {
-        format!("{host}.local")
-    }
+    let node_id = env::var("SANDBOX_NODE_ID").unwrap_or_else(|_| hostname());
+    discovery::configured_hostname(&node_id)
 }
 fn env_bool(name: &str) -> bool {
     env::var(name)
