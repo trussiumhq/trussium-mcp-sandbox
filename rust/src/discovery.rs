@@ -35,7 +35,11 @@ pub struct DiscoveryConfig {
 
 impl DiscoveryConfig {
     /// Read compatible discovery settings. Returns `None` when discovery is off.
-    pub fn from_env(port: u16, capabilities: &[&str]) -> Result<Option<Self>, String> {
+    pub fn from_env(
+        port: u16,
+        capabilities: &[&str],
+        scheme: &str,
+    ) -> Result<Option<Self>, String> {
         let enabled = env::var("SANDBOX_MDNS_ENABLED")
             .or_else(|_| env::var("SANDBOX_DISCOVERY_ENABLED"))
             .unwrap_or_default();
@@ -100,9 +104,7 @@ impl DiscoveryConfig {
             port,
             interface,
             capabilities,
-            // The Rust preview currently serves HTTP only. TLS must terminate
-            // at a trusted reverse proxy until native TLS support is added.
-            scheme: "http".into(),
+            scheme: scheme.into(),
         }))
     }
 
@@ -398,9 +400,13 @@ pub struct LanAdvertiser {
 
 impl LanAdvertiser {
     /// `Ok(None)` means mDNS is disabled; configuration errors are returned.
-    pub fn from_env(port: u16, capabilities: &[&str]) -> Result<Option<Self>, String> {
+    pub fn from_env(
+        port: u16,
+        capabilities: &[&str],
+        scheme: &str,
+    ) -> Result<Option<Self>, String> {
         Ok(
-            DiscoveryConfig::from_env(port, capabilities)?.map(|config| Self {
+            DiscoveryConfig::from_env(port, capabilities, scheme)?.map(|config| Self {
                 config,
                 inner: Advertiser::new(MdnsSdPublisher),
             }),

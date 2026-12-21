@@ -162,6 +162,18 @@ jobs:
           print("Compose + Playwright MCP smoke test passed:", len(names), "tools")
           PY
           docker compose down -v
+      - name: Build and smoke-test Dockerfile.rust
+        run: |
+          docker build -f Dockerfile.rust -t trussium-mcp-sandbox-rs:ci .
+          cid="$(docker run -d --rm -p 18080:8080 -e MCP_SANDBOX_TOKEN=ci-test-token trussium-mcp-sandbox-rs:ci)"
+          trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health/live; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:18080/health/live
       - name: Provision kind cluster and verify deploy/kubernetes.yaml
         uses: helm/kind-action@v1
       - name: Load image and apply Kubernetes manifests

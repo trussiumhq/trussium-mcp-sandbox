@@ -80,12 +80,34 @@ fn empty_params() -> Value {
     json!({})
 }
 
+async fn load_tls_config(
+    cert_file: Option<&Path>,
+    key_file: Option<&Path>,
+) -> Result<Option<axum_server::tls_rustls::RustlsConfig>, Box<dyn std::error::Error>> {
+    match (cert_file, key_file) {
+        (Some(cert), Some(key)) => {
+            let config = axum_server::tls_rustls::RustlsConfig::from_pem_file(cert, key).await?;
+            Ok(Some(config))
+        }
+        (None, None) => Ok(None),
+        _ => Err("Set both SANDBOX_TLS_CERTFILE and SANDBOX_TLS_KEYFILE for HTTPS".into()),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if env::var_os("SANDBOX_TLS_CERTFILE").is_some() || env::var_os("SANDBOX_TLS_KEYFILE").is_some()
-    {
-        return Err("The Rust preview does not support SANDBOX_TLS_*; terminate TLS at a trusted reverse proxy or use the Python service".into());
-    }
+    let tls_cert = env::var_os("SANDBOX_TLS_CERTFILE")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let tls_key = env::var_os("SANDBOX_TLS_KEYFILE")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let tls_config = load_tls_config(tls_cert.as_deref(), tls_key.as_deref()).await?;
+    let discovery_scheme = if tls_config.is_some() {
+        "https"
+    } else {
+        "http"
+    };
     let root = env::var_os("WORKSPACE_ROOT")
         .map(PathBuf::from)
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -146,7 +168,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = router(state);
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
     let port = env::var("PORT").unwrap_or_else(|_| "8080".into());
-    let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
     let port_number = port.parse::<u16>()?;
     #[cfg(feature = "browser")]
     let discovery_capabilities: &[&str] = if browser_available {
@@ -156,24 +177,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     #[cfg(not(feature = "browser"))]
     let discovery_capabilities: &[&str] = &["mcp", "files"];
-    let mut advertiser =
-        match discovery::LanAdvertiser::from_env(port_number, discovery_capabilities) {
-            Ok(Some(mut advertiser)) => {
-                if let Err(error) = advertiser.start() {
-                    eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
-                }
-                // Keep the configured advertiser alive so the periodic refresh
-                // can retry registration after multicast or address recovery.
-                Some(advertiser)
+    let mut advertiser = match discovery::LanAdvertiser::from_env(
+        port_number,
+        discovery_capabilities,
+        discovery_scheme,
+    ) {
+        Ok(Some(mut advertiser)) => {
+            if let Err(error) = advertiser.start() {
+                eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
             }
-            Ok(None) => None,
-            Err(error) => {
-                eprintln!(
-                    "LAN discovery configuration invalid ({error}); continuing without discovery"
-                );
-                None
-            }
-        };
+            // Keep the configured advertiser alive so the periodic refresh
+            // can retry registration after multicast or address recovery.
+            Some(advertiser)
+        }
+        Ok(None) => None,
+        Err(error) => {
+            eprintln!(
+                "LAN discovery configuration invalid ({error}); continuing without discovery"
+            );
+            None
+        }
+    };
 
     let (shutdown_discovery, mut discovery_shutdown) = tokio::sync::oneshot::channel();
     let discovery_task = advertiser.take().map(|mut advertiser| {
@@ -195,11 +219,29 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     });
 
-    let serve_result = axum::serve(listener, app)
-        .with_graceful_shutdown(async {
+    let serve_result = if let Some(tls_config) = tls_config {
+        let addr: std::net::SocketAddr = tokio::net::lookup_host((host.as_str(), port_number))
+            .await?
+            .next()
+            .ok_or("failed to resolve bind address")?;
+        let handle = axum_server::Handle::new();
+        let shutdown_handle = handle.clone();
+        tokio::spawn(async move {
             let _ = tokio::signal::ctrl_c().await;
-        })
-        .await;
+            shutdown_handle.graceful_shutdown(Some(Duration::from_secs(10)));
+        });
+        axum_server::bind_rustls(addr, tls_config)
+            .handle(handle)
+            .serve(app.into_make_service())
+            .await
+    } else {
+        let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
+        axum::serve(listener, app)
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await
+    };
     let _ = shutdown_discovery.send(());
     if let Some(task) = discovery_task {
         let _ = task.await;
@@ -1746,5 +1788,79 @@ mod tests {
             fs::read_to_string(outside.path().join("secret.txt")).unwrap(),
             "outside secret"
         );
+    }
+
+    const TEST_TLS_CERT: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIC6DCCAdCgAwIBAgIUAUYCnZsda92VQnWzObJHuVq2BPAwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MTIyMTA4NDI1MloXDTM2MTIx
+ODA4NDI1MlowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAutqkgepa81AiwgAS725HhQIYq/9+sqICeBVZCLp0/Oa4
+adMb6RCb34W0IExgnVrvn26hChW+Pi2wnc1tGa4WAr/NtLHwwKPCjwl6NN11//ZE
+WLmMivp0XpsF0/y2+FyTMhGpG7cjn4KhKOt2WRxCwqPzGYh3hH87DzVkpVLE4K4h
+rvGWutTQsFp0O9/WrEJ3qb/8TMVt4GIwytZzK9GJcWaUFQcBPtQLSeOuowUyV5+7
+ZADe505naCPaa4qzEccbEG58Wv6/+Fj+dEhAi2cyat8N/I96aPIobxG6FZo4JrsN
+CEDlCsBgrespO1kUu9HBQAA1rPxIxeK6H/KanwrHWQIDAQABozIwMDAdBgNVHQ4E
+FgQUy/Qb5WRmZaBVB7EmoNUHXUXLt38wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG
+9w0BAQsFAAOCAQEAN7XEyRLTgkTQ8foOnK/yCNw3RmlklRs+BuW9jWeQ0VNjkhAT
+B4QZqkM3Z4dhlIMlT8aGrvpdaK6JQcsNx0UgKuL351pPRRVRbB8X0ZllEQOFc+vS
+il5gztb+GHyOBrPcdpikqWPDPLpNu1nVT3fK2k7A/ODlvBCmxpwTyc1Dn3o2GGZq
+Fw9hsDT0miW7D/d4JgY6de6O105D/J87CGl3ddfhYObyzbwOt3ivVECG0L44nAgI
+KShFslma+tw5G1z3AZWN24GPKNGIMtFj1xHesHTTYN7+Kqnzoqdxg06NNfFSMcbQ
+Z76vBealfDkgpwptFqHg79LsNb0eGwFTARFqRg==
+-----END CERTIFICATE-----
+";
+
+    const TEST_TLS_KEY: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC62qSB6lrzUCLC
+ABLvbkeFAhir/36yogJ4FVkIunT85rhp0xvpEJvfhbQgTGCdWu+fbqEKFb4+LbCd
+zW0ZrhYCv820sfDAo8KPCXo03XX/9kRYuYyK+nRemwXT/Lb4XJMyEakbtyOfgqEo
+63ZZHELCo/MZiHeEfzsPNWSlUsTgriGu8Za61NCwWnQ739asQnepv/xMxW3gYjDK
+1nMr0YlxZpQVBwE+1AtJ466jBTJXn7tkAN7nTmdoI9prirMRxxsQbnxa/r/4WP50
+SECLZzJq3w38j3po8ihvEboVmjgmuw0IQOUKwGCt6yk7WRS70cFAADWs/EjF4rof
+8pqfCsdZAgMBAAECggEAGF1BHSWTVW2qEpTS40CEd931nJvUh/NjEghqkx5I+d8V
+xcq+tW2yfXtgKOP8pxf/7dCNlBSQuWfYw0LRiosuGI6tAnY/V8ciq+cG9dS4ubcB
+Y3ZSUp7kxJ8/K8ykiQ79LIar/86qCPcOD5lgVa8/L0UUgkxOlUrHxyxlor7/p/Ij
+qViqr9LAq4WMezDXJUOHh13peXbxey2ROblU3pWXQrZK2R/AekJWEfm+fZxVmn0t
+0wNn3YpLvNQJ/HcHOX35BKhdhEAnaSt1oDJLwWDvgRXy4Azo0OaWHVBrzgANgGBk
+eZjGZH8rE5Y+hViQbajRx+bMhQ9j8ONar6WO7C3+GQKBgQDgHagTdq0prJK/BgsB
+XZaf0Bri9K+M0ty5f80RHaPXsK/Hjnk3Cxz3usPPHjrIlJ0KZzBGgDvURsx42NKc
+An/Vy9zSPaTrbBnZOH+0Oa2kDV+HQpolPSpVaZ4ya2Inmf6Az9ErLUd+NyK2mjSD
+HRcB2IHg6Ez4U8uAQIu8wqSZFQKBgQDVb+eoAlcuCf1cfA59rdr1C/HqC5O3YOvF
+5G5lbZf488J6/9U8JOv8cAykPNLTIHgCewhweJ9pHIZf7OPd8gyVfVOaTweq5cNO
+4mxTeFWEazR8BEYZ/v9R2TQMAOtvES5MzRthsVQMyTdBrTK3JlqKqGiVoUsAkjne
+k+rID1Q+NQKBgQCCOZlNXfs2qPlIGDnS3E/GowTMdcN//5KUEyfUVzW6AgfR2/6h
+Nkrpw9M9iWI85OXvgpAxlxesvErZuZt/XZBsaZ3xaDJpPZIzfzntPkqgdcjZbqDl
+HIp5wPpUb8NEIZ4ZuSfgf9n4BA+erTHwMboJr4Wgazs2XHJ2HotT7oH4FQKBgCkI
+8sjialB3qzZ0w3R2UHp8aW5N+4BuKeZKHM9zWpyKgQGU3jJKBvTptgR9jSr6Oxh+
+/whgqIVU7qDSspyhRLoY9lHcj+TTd9FaxujlYcursNOHHtMwq3XZBKCqLJmV/AjY
+BkOqDDbJGM6PtghwX0f5SOI7uGfLtUSNu73q9I9hAoGAEgCrZY4GNDw+z91uVMma
+2aa2SxxHUqMca91xAztPgU2UPoKeei3wprXk6bRmyms8zNEkH6AGCI3aszS1P9xS
+ULeB3g2M/pFp3sKMfnodANfdDT2FnTG1ccykeUonJPaX+lEajy2lbAlZqHaE8/cK
+zUIaaj+r25pN5dH4l5mES3U=
+-----END PRIVATE KEY-----
+";
+
+    #[tokio::test]
+    async fn tls_config_validation_rejects_partial_and_loads_valid_pem() {
+        let dir = tempdir().unwrap();
+        let cert_path = dir.path().join("cert.pem");
+        let key_path = dir.path().join("key.pem");
+        fs::write(&cert_path, TEST_TLS_CERT).unwrap();
+        fs::write(&key_path, TEST_TLS_KEY).unwrap();
+
+        assert!(load_tls_config(None, None).await.unwrap().is_none());
+
+        let cert_only = load_tls_config(Some(&cert_path), None).await;
+        assert!(cert_only.is_err());
+
+        let key_only = load_tls_config(None, Some(&key_path)).await;
+        assert!(key_only.is_err());
+
+        let valid = load_tls_config(Some(&cert_path), Some(&key_path))
+            .await
+            .unwrap();
+        assert!(valid.is_some());
     }
 }

@@ -15,6 +15,8 @@ The Rust binary implements:
 - workspace `read_file`, `write_file`, `edit_file`, `search_files`, and `run_command`
 - fleet tool allowlists, fail-closed mutation permits, and bounded workspace output
 - opt-in IPv4 mDNS/DNS-SD advertising with address refresh and graceful unregister
+- direct HTTPS via `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` (using `rustls`, with `https` mDNS scheme)
+- multi-stage container packaging via `Dockerfile.rust`
 
 Workspace file operations use capability-relative filesystem access. This does
 not make `run_command` an operating-system sandbox: approved shell commands run
@@ -26,11 +28,13 @@ private address remains and retries registration as addresses return. Discovery
 still needs interoperability testing across operating systems, firewalls,
 Wi-Fi access points, VPNs, and container/network topologies. If multicast is
 unavailable, connect manually in Harness Fleet Settings. The Harness still
-authenticates node identity using its bearer token. Rust serves HTTP only and
-rejects `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE`. For HTTPS via a reverse
-proxy, manually connect to the proxy URL and trust its certificate; mDNS does
-not advertise proxy endpoints. Otherwise, use Python for direct TLS or restrict
-Rust HTTP to a trusted LAN and acknowledge the Harness plaintext warning.
+authenticates node identity using its bearer token. Direct HTTPS is supported
+when both `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are set (PEM
+format), and mDNS advertises the `https` scheme when enabled; setting only one
+of the two variables is rejected. For HTTPS via a reverse proxy, manually
+connect to the proxy URL and trust its certificate; mDNS does not advertise
+proxy endpoints. Otherwise, restrict Rust HTTP to a trusted LAN and
+acknowledge the Harness plaintext warning.
 
 ## Optional Rust browser build
 
