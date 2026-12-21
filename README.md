@@ -135,11 +135,13 @@ non-point-to-point local interfaces, so address selection does not depend on
 resolving the machine hostname through a DNS server. Set
 `SANDBOX_DISCOVERY_INTERFACE` on multi-homed hosts to choose the intended
 private IPv4 address.
-Rust serves HTTP only and its mDNS record currently advertises that HTTP
-listener. For HTTPS through a reverse proxy, manually connect to its HTTPS URL
-and ensure the Harness trusts the proxy certificate; mDNS does not yet carry
-proxy endpoint settings. Otherwise, use the Python service for direct TLS and
-continue using Python for browser and desktop features.
+Rust supports direct HTTPS when both `SANDBOX_TLS_CERTFILE` and
+`SANDBOX_TLS_KEYFILE` point to PEM files. Its mDNS record advertises the HTTPS
+scheme and listener port; the certificate must be trusted by the Harness and
+include the unique DNS-SD endpoint hostname in its subject alternative names.
+If a reverse proxy terminates TLS, connect to the proxy URL manually because
+mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser
+features remain preview-only and native desktop control is not implemented.
 The Docker/Kubernetes and release defaults remain Python until the full
 Harness integration suite passes against Rust.
 
@@ -211,9 +213,10 @@ seconds without changing the node ID. If no eligible private address remains,
 the service record is withdrawn and is registered again with the same identity
 when an address returns. The HTTPS scheme is advertised only when both
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` are configured for the actual
-Python Sandbox listener. The Rust preview does not support native TLS and
-rejects those variables; terminate TLS at a trusted reverse proxy or continue
-using the Python service when direct TLS is required.
+Sandbox listener. Both Python and Rust listeners support direct TLS; Rust
+rejects configurations where only one of the two variables is set. The
+certificate must be trusted by the Harness and cover the unique DNS-SD endpoint
+hostname. A reverse proxy endpoint is not advertised by mDNS.
 
 Allow local-link multicast DNS (IPv4 UDP 5353 to 224.0.0.251) and the Sandbox
 listener port through the host firewall. mDNS is link-local; routers/VLANs,
