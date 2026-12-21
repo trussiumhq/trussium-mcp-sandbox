@@ -1,6 +1,7 @@
 //! Optional native desktop automation backend. The caller must gate this
 //! module on the `desktop` Cargo feature.
 
+use std::process::Command;
 use std::sync::Arc;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,7 +9,7 @@ use enigo::{Axis, Button, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Se
 use image::DynamicImage;
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
-use xcap::Monitor;
+use xcap::{Monitor, Window};
 
 const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 
@@ -20,6 +21,25 @@ pub struct DesktopSession {
 }
 
 impl DesktopSession {
+    pub async fn list_windows(&self) -> Result<Value, String> {
+        tokio::task::spawn_blocking(list_windows_blocking)
+            .await
+            .map_err(|e| format!("window listing task failed: {e}"))?
+    }
+
+    pub async fn focus_app(&self, app_name: &str) -> Result<Value, String> {
+        let name = app_name.to_string();
+        if name.trim().is_empty()
+            || name.chars().count() > 256
+            || name.chars().any(char::is_control)
+        {
+            return Err("app_name must contain 1 to 256 non-control characters".into());
+        }
+        tokio::task::spawn_blocking(move || focus_app_blocking(&name))
+            .await
+            .map_err(|e| format!("application focus task failed: {e}"))?
+    }
+
     pub async fn screenshot(&self, max_dim: Option<u32>) -> Result<Value, String> {
         let _operation = self.operations.lock().await;
         let effective_max_dim = resolve_max_dim(max_dim)?;
@@ -134,6 +154,84 @@ impl DesktopSession {
         .await
         .map_err(|e| format!("desktop scroll task failed: {e}"))?
     }
+}
+
+fn list_windows_blocking() -> Result<Value, String> {
+    let windows = Window::all().map_err(|e| format!("failed to enumerate desktop windows: {e}"))?;
+    let names: Vec<String> = windows
+        .iter()
+        .filter_map(|window| {
+            let title = window.title().ok().filter(|value| !value.trim().is_empty());
+            let app = window
+                .app_name()
+                .ok()
+                .filter(|value| !value.trim().is_empty());
+            match (app, title) {
+                (Some(app), Some(title)) => Some(format!("{app}: {title}")),
+                (Some(app), None) => Some(app),
+                (None, Some(title)) => Some(title),
+                (None, None) => None,
+            }
+        })
+        .collect();
+    Ok(json!({"windows": names, "os": std::env::consts::OS}))
+}
+
+fn focus_app_blocking(app_name: &str) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.args(["-a", app_name]);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("powershell");
+        command.args([
+            "-NoProfile",
+            "-Command",
+            "$ws = New-Object -ComObject WScript.Shell; if (-not $ws.AppActivate($env:TRUSSIUM_APP_NAME)) { exit 1 }",
+        ]);
+        command.env("TRUSSIUM_APP_NAME", app_name);
+        command
+    };
+    #[cfg(target_os = "linux")]
+    let mut command = {
+        if std::env::var("XDG_SESSION_TYPE")
+            .is_ok_and(|value| value.eq_ignore_ascii_case("wayland"))
+        {
+            let mut command = Command::new("swaymsg");
+            command.args([sway_app_id_criteria(app_name), "focus".to_string()]);
+            command
+        } else {
+            let mut command = Command::new("wmctrl");
+            command.args(["-a", app_name]);
+            command
+        }
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    return Err("native application focus is unsupported on this operating system".into());
+
+    let output = command
+        .output()
+        .map_err(|e| format!("could not start native application focus command: {e}"))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("native application focus failed: {}", error.trim()));
+    }
+    Ok(json!({"focused": app_name, "os": std::env::consts::OS}))
+}
+
+fn sway_app_id_criteria(app_name: &str) -> String {
+    let escaped = app_name
+        .chars()
+        .flat_map(|ch| match ch {
+            '\\' | '"' | '[' | ']' | '*' | '^' | '$' | '.' | '+' | '?' | '(' | ')' | '{' | '}'
+            | '|' => vec!['\\', ch],
+            _ => vec![ch],
+        })
+        .collect::<String>();
+    format!("[app_id=\"^{escaped}$\"]")
 }
 
 fn resolve_max_dim(max_dim: Option<u32>) -> Result<Option<u32>, String> {
@@ -271,5 +369,13 @@ mod tests {
         assert_eq!(parse_button("right").unwrap(), Button::Right);
         assert_eq!(parse_button("middle").unwrap(), Button::Middle);
         assert!(parse_button("side").is_err());
+    }
+
+    #[test]
+    fn sway_app_id_criteria_escapes_user_supplied_metacharacters() {
+        assert_eq!(
+            sway_app_id_criteria("browser\"] focus; exec evil"),
+            "[app_id=\"^browser\\\"\\] focus; exec evil$\"]"
+        );
     }
 }

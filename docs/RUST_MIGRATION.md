@@ -5,6 +5,11 @@
 Python package remain available for the Playwright Chromium container image and
 Python-only workflows.
 
+Rust is the target implementation for this repository. Python remains a
+migration reference and compatibility path while parity and release validation
+continue. New Sandbox implementation behavior belongs in Rust; do not add new
+Sandbox features to the Python implementation.
+
 ## Current coverage
 
 The Rust binary implements:
@@ -13,8 +18,9 @@ The Rust binary implements:
 - bearer-authenticated `GET /node/info` and `GET /metrics`
 - CPU, memory, load, disk, and optional NVIDIA device discovery
 - authenticated JSON-RPC `POST /v1/mcp` for `ping`, `tools/list`, and `tools/call`
-- workspace `read_file`, `write_file`, `edit_file`, `search_files`, and `run_command`
+- workspace `get_workspace_info`, `read_file`, `write_file`, `edit_file`, `search_files`, and `run_command`
 - fleet tool allowlists, fail-closed mutation permits, and bounded workspace output
+- optional native desktop screenshot/input, visible-window listing, and application focus
 - opt-in IPv4 mDNS/DNS-SD advertising with address refresh and graceful unregister
 - direct HTTPS via `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` (using `rustls`, with `https` mDNS scheme)
 - multi-stage container packaging via `Dockerfile` (with `Dockerfile.rust` kept in sync and `Dockerfile.python` retained for the Python + Playwright image)
@@ -64,9 +70,9 @@ are read-only.
 Browser startup is attempted when the feature is enabled. If Chrome is missing
 or cannot start, the service continues for non-browser tools and omits browser
 tools and capability from MCP and node metadata. Use `SANDBOX_CHROME_PATH` to
-override executable discovery. This is not yet full Playwright parity. Python remains the supported
-default and release implementation until Rust browser behavior passes its CI
-smoke test, Harness contract validation, and broader OS/network coverage.
+override executable discovery. This is not yet full Playwright parity. Rust
+browser behavior still needs its CI smoke test, Harness contract validation,
+and broader OS/network coverage before release cutover.
 
 Chromium's own sandbox remains enabled by default. `SANDBOX_CHROME_NO_SANDBOX=1`
 is an explicit escape hatch for isolated CI/container environments that prevent
@@ -76,9 +82,10 @@ untrusted pages or users; use a host that supports Chromium's sandbox instead.
 
 ## Optional Rust desktop build
 
-The Rust preview also has an optional `desktop` Cargo feature backed by `xcap`
+The Rust service also has an optional `desktop` Cargo feature backed by `xcap`
 and `enigo` for native desktop automation (`desktop_screenshot`,
-`desktop_click`, `desktop_type`, `desktop_hotkey`, and `desktop_scroll`):
+`desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`,
+`app_list_windows`, and `app_focus`):
 
 ```bash
 SANDBOX_ENABLE_DESKTOP=true \
@@ -89,7 +96,8 @@ Even when compiled with `--features desktop`, the `"desktop"` capability and
 `desktop_*` tools are only advertised when `SANDBOX_ENABLE_DESKTOP=true` (or
 `1`) and not excluded by `SANDBOX_ALLOWED_TOOLS`. `desktop_screenshot` is
 read-only, while `desktop_click`, `desktop_type`, `desktop_hotkey`, and
-`desktop_scroll` require fleet approval permits in fleet mode. This optional
+`desktop_scroll`, and `app_focus` require fleet approval permits in fleet mode.
+`app_list_windows` is read-only. This optional
 feature requires Rust 1.88 or later because its Wayland capture dependency uses
 language/library features stabilized in that toolchain. On Linux, building
 with `--features desktop` requires X11/Wayland/PipeWire/EGL development libraries
@@ -172,18 +180,19 @@ Linux CI runs this check in the `rust` job on every push and pull request.
 
 `Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` now default to
 `trussium-mcp-sandbox-rs` (`Dockerfile.python` is retained for the Python +
-Playwright image). The following criteria gate full parity and release cutover:
+Playwright image). Remaining parity and release criteria are:
 
 1. Harness two-node integration passes against Rust: identity, selected-node
    routing, policy, approval/denial, and token rotation.
 2. Browser tools and authenticated streaming pass the Chromium-backed CI smoke
    and the same Harness-facing integration contract.
-3. Native desktop support is ported and tested on supported OSes or explicitly
-   maintained by the Python service.
+3. Native desktop support is tested on supported OSes, or unsupported
+   operations are clearly reported by Rust without falling back to Python.
 4. LAN discovery interoperates across supported OS/network combinations,
    refreshes addresses, keeps multicast failure nonfatal, and retains manual
    endpoint entry when discovery is blocked.
-5. Existing Python unit, container, Kubernetes, and Harness workflows pass.
+5. Rust unit, container, Kubernetes, and Harness workflows pass; legacy Python
+   checks may remain during migration but are not the target release path.
 6. Benchmarks compare like-for-like workloads and images before performance or
    memory claims are made.
 
