@@ -1,27 +1,37 @@
-FROM python:3.12-slim
+FROM rust:1.86-slim AS builder
 
-WORKDIR /app
+WORKDIR /build
 
-COPY pyproject.toml README.md ./
-COPY src ./src
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
 
-ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
-    WORKSPACE_ROOT=/workspace \
+COPY rust/Cargo.toml rust/Cargo.lock ./rust/
+COPY rust/src ./rust/src
+
+RUN cargo build --manifest-path rust/Cargo.toml --release --locked
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /build/rust/target/release/trussium-mcp-sandbox-rs /usr/local/bin/trussium-mcp-sandbox-rs
+
+ENV WORKSPACE_ROOT=/workspace \
     HOST=0.0.0.0 \
     PORT=8080
 
-RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
-    && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir ".[browser]" \
-    && playwright install --with-deps chromium \
-    && chmod -R a+rX /ms-playwright
-
 RUN useradd --create-home --uid 10001 sandbox \
     && mkdir -p /workspace /var/lib/trussium-mcp-sandbox \
-    && chown -R sandbox:sandbox /workspace /app /var/lib/trussium-mcp-sandbox
+    && chown -R sandbox:sandbox /workspace /var/lib/trussium-mcp-sandbox
 
 USER sandbox
+WORKDIR /workspace
 
 EXPOSE 8080
 
-CMD ["trussium-mcp-sandbox"]
+CMD ["trussium-mcp-sandbox-rs"]
