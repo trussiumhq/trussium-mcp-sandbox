@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.15.0 (2026-12-21)
+
+### Chores
+
+- Cut over default container and k8s deployment to rust
+  ([#55](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/55),
+  [`5c96526`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5c96526fae3a2fca971ed7bb307a9c9b0c0284e9))
+
+### Features
+
+- **rust**: Complete workspace and desktop app parity
+  ([#57](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/57),
+  [`d02dd05`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d02dd055356c55a7c2cf40ebf7ee2b700a952e22))
+
+
 ## v0.14.0 (2026-12-21)
 
 ### Bug Fixes
