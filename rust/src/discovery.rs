@@ -40,19 +40,16 @@ impl DiscoveryConfig {
         capabilities: &[&str],
         scheme: &str,
     ) -> Result<Option<Self>, String> {
-        let enabled = env::var("SANDBOX_MDNS_ENABLED")
+        let enabled_setting = env::var("SANDBOX_MDNS_ENABLED")
             .or_else(|_| env::var("SANDBOX_DISCOVERY_ENABLED"))
-            .unwrap_or_default();
-        if !matches!(
-            enabled.trim().to_ascii_lowercase().as_str(),
-            "1" | "true" | "yes" | "on"
-        ) {
-            return Ok(None);
-        }
+            .ok();
         let node_id = env::var("SANDBOX_NODE_ID")
             .unwrap_or_default()
             .trim()
             .to_owned();
+        if !discovery_enabled(enabled_setting.as_deref(), !node_id.is_empty())? {
+            return Ok(None);
+        }
         validate_node_id(&node_id)?;
         if node_token_from_values(
             env::var("SANDBOX_NODE_TOKEN").ok(),
@@ -471,6 +468,18 @@ fn validate_node_id(value: &str) -> Result<(), String> {
     }
     Ok(())
 }
+fn discovery_enabled(setting: Option<&str>, has_node_id: bool) -> Result<bool, String> {
+    let Some(setting) = setting else {
+        // A configured fleet node advertises automatically. Standalone servers
+        // remain quiet unless the operator explicitly enables discovery.
+        return Ok(has_node_id);
+    };
+    match setting.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" | "" => Ok(false),
+        _ => Err("SANDBOX_MDNS_ENABLED must be true or false".into()),
+    }
+}
 fn validate_hostname(value: &str) -> Result<(), String> {
     let stem = value.strip_suffix(".local").unwrap_or("");
     if value.len() > 253
@@ -802,5 +811,14 @@ mod tests {
             Some("primary".into())
         );
         assert_eq!(node_token_from_values(None, Some(" ".into())), None);
+    }
+
+    #[test]
+    fn fleet_discovery_defaults_on_but_can_be_disabled() {
+        assert!(discovery_enabled(None, true).unwrap());
+        assert!(!discovery_enabled(None, false).unwrap());
+        assert!(!discovery_enabled(Some("false"), true).unwrap());
+        assert!(discovery_enabled(Some("true"), false).unwrap());
+        assert!(discovery_enabled(Some("not-a-bool"), true).is_err());
     }
 }

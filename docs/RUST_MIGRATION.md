@@ -23,9 +23,12 @@ not make `run_command` an operating-system sandbox: approved shell commands run
 with the service process's host permissions. Keep shell disabled for fleet
 nodes unless needed, and isolate the service using OS/container policy.
 
-Rust LAN discovery is opt-in. It withdraws old records when no eligible
-private address remains and retries registration as addresses return. Discovery
-still needs interoperability testing across operating systems, firewalls,
+Rust LAN discovery starts automatically for a configured fleet node (stable
+`SANDBOX_NODE_ID` and a bearer token). Set `SANDBOX_MDNS_ENABLED=false` to
+disable it; standalone servers remain undiscoverable unless explicitly enabled.
+It withdraws old records when no eligible private address remains and retries
+registration as addresses return. Discovery still needs interoperability
+testing across operating systems, firewalls,
 Wi-Fi access points, VPNs, and container/network topologies. If multicast is
 unavailable, connect manually in Harness Fleet Settings. The Harness still
 authenticates node identity using its bearer token. Direct HTTPS is supported
