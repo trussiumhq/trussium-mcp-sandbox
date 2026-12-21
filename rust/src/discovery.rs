@@ -585,7 +585,53 @@ mod tests {
         let events = events.lock().unwrap();
         assert_eq!(events.registered.len(), 2);
         assert_eq!(events.registered[0].instance, events.registered[1].instance);
+        assert_eq!(events.registered[0].host, events.registered[1].host);
         assert_eq!(events.registered[1].addresses, vec![changed_ip]);
+    }
+
+    #[test]
+    fn duplicate_hostnames_get_distinct_stable_dns_sd_identities() {
+        let first = DiscoveryConfig {
+            node_id: "worker-a".into(),
+            hostname: "worker.local".into(),
+            port: 8080,
+            interface: None,
+            capabilities: vec!["mcp".into(), "files".into()],
+            scheme: "http".into(),
+        };
+        let second = DiscoveryConfig {
+            node_id: "worker-b".into(),
+            ..first.clone()
+        };
+        let address = Ipv4Addr::new(192, 168, 2, 102);
+        let first_record = first.advertisement(vec![address]).unwrap();
+        let second_record = second.advertisement(vec![address]).unwrap();
+        let refreshed_first = first
+            .advertisement(vec![Ipv4Addr::new(192, 168, 2, 103)])
+            .unwrap();
+
+        assert_ne!(first_record.instance, second_record.instance);
+        assert_ne!(first_record.host, second_record.host);
+        assert_eq!(first_record.host, refreshed_first.host);
+        assert_eq!(first_record.instance, refreshed_first.instance);
+        assert_eq!(first_record.properties, refreshed_first.properties);
+        assert_eq!(first_record.addresses, vec![address]);
+        assert_eq!(
+            refreshed_first.addresses,
+            vec![Ipv4Addr::new(192, 168, 2, 103)]
+        );
+        assert!(
+            first_record
+                .properties
+                .iter()
+                .any(|(key, value)| { key == "node_id" && value == "worker-a" })
+        );
+        assert!(
+            second_record
+                .properties
+                .iter()
+                .any(|(key, value)| { key == "node_id" && value == "worker-b" })
+        );
     }
 
     #[test]
@@ -609,11 +655,24 @@ mod tests {
         );
         assert_eq!(record.addresses, vec![Ipv4Addr::new(192, 168, 1, 9)]);
         assert_eq!(record.interface, None);
-        assert!(
+        assert!(record.properties.iter().all(|(k, _)| !matches!(
+            k.as_str(),
+            "token"
+                | "bearer_token"
+                | "approval_secret"
+                | "workspace"
+                | "workspace_root"
+                | "sandbox_node_token"
+        )));
+        assert_eq!(
             record
                 .properties
                 .iter()
-                .all(|(k, _)| k != "token" && k != "workspace")
+                .map(|(key, _)| key.as_str())
+                .collect::<BTreeSet<_>>(),
+            ["capabilities", "hostname", "node_id", "scheme", "version"]
+                .into_iter()
+                .collect()
         );
     }
 
