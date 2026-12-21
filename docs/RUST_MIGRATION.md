@@ -120,6 +120,24 @@ and the authenticated screenshot WebSocket. It does not replace complete
 Harness browser integration or browser-enabled checks on every operating
 system.
 
+### Parity & benchmark verification
+
+`rust/scripts/benchmark_parity.py` launches both the Python sandbox
+(`trussium_mcp_sandbox.app`) and the compiled Rust binary
+(`trussium-mcp-sandbox-rs`) on ephemeral localhost ports with identical
+workspace and auth configuration. It verifies `/health/live`, `/node/info`, and
+`tools/list` contract parity and reports startup time, `tools/list` p50/p95
+latency, process RSS memory, and Rust binary size:
+
+```bash
+cargo build --manifest-path rust/Cargo.toml --locked
+uv run python rust/scripts/benchmark_parity.py
+```
+
+Linux CI runs this check in the `rust` job on every push and pull request.
+Python remains the default implementation until all parity and benchmark
+criteria are signed off.
+
 ## Rollout gate
 
 Do not change `Dockerfile`, `compose.yaml`, `deploy/kubernetes.yaml`, or release
