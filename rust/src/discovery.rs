@@ -555,20 +555,28 @@ pub fn configured_hostname(node_id: &str) -> String {
 
 fn effective_hostname(configured: Option<&str>, system: &str, node_id: &str) -> String {
     let system = system.trim().trim_end_matches('.');
-    let system_is_loopback = matches!(
-        system.to_ascii_lowercase().as_str(),
-        "localhost" | "localhost.local" | "localhost.localdomain"
-    );
-    let selected = configured
+    let system_is_loopback = is_loopback_hostname(system);
+    let configured = configured
         .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(if system_is_loopback { node_id } else { system });
+        .filter(|value| !value.is_empty() && !is_loopback_hostname(value));
+    let selected = configured.unwrap_or(if system_is_loopback { node_id } else { system });
     let hostname = selected.trim_end_matches('.').to_ascii_lowercase();
     if hostname.ends_with(".local") {
         hostname
     } else {
         format!("{hostname}.local")
     }
+}
+
+fn is_loopback_hostname(value: &str) -> bool {
+    matches!(
+        value
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
+        "localhost" | "localhost.local" | "localhost.localdomain"
+    )
 }
 fn sha256_hex(input: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -591,6 +599,18 @@ mod tests {
         assert_eq!(
             effective_hostname(None, "localhost.local.", "worker-1"),
             "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost"), "localhost", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost.local."), "localhost", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost"), "worker-1-host", "worker-1"),
+            "worker-1-host.local"
         );
     }
 
