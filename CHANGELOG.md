@@ -2,6 +2,35 @@
 
 <!-- version list -->
 
+## v0.14.0 (2026-12-21)
+
+### Bug Fixes
+
+- **rust**: Use supported toolchain for desktop feature
+  ([`f90cfed`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/f90cfed1d6544b568ce5e271c18cab0f1e90678a))
+
+### Continuous Integration
+
+- Install EGL development package for Rust desktop
+  ([`81e2603`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/81e2603529a6cbe3b667711bec65189198aa715f))
+
+- **rust**: Install libwayland-dev, libgbm-dev, libdrm-dev for desktop feature
+  ([`56a2262`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/56a226224995e8f450532f292837b0600b27d3fb))
+
+### Features
+
+- **rust**: Enable fleet LAN discovery by default
+  ([`e727578`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/e7275784642b5c286099859d8744d71227085bd3))
+
+- **rust**: Port native desktop tools behind optional desktop feature
+  ([`961aa84`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/961aa84f1cde8cef67adfd9b410a255bd54927db))
+
+### Testing
+
+- **rust**: Cover duplicate LAN node identity
+  ([`abec9a9`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/abec9a905a0325f12c54c98c14d4e71518999f7c))
+
+
 ## v0.13.1 (2026-12-21)
 
 ### Bug Fixes
