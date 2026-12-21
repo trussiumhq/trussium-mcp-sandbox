@@ -122,10 +122,11 @@ currently covers the health, node metadata, Prometheus metrics, JSON-RPC
 Chrome/Chromium executable; set `SANDBOX_CHROME_PATH` if it is not found
 automatically. Browser tools and the authenticated screenshot WebSocket are
 advertised only when the browser starts. This preview is **not yet
-feature-equivalent** with the Python service: native desktop control is not
-implemented in Rust, and the Rust screenshot stream polls PNG frames rather
-than using Playwright's screencast stream. Python remains the supported release
-implementation until parity is validated. Opt-in IPv4 mDNS/DNS-SD node
+feature-equivalent** with the Python service: native desktop control is
+available through an optional Rust `desktop` feature, and the Rust screenshot
+stream polls PNG frames rather than using Playwright's screencast stream.
+Python remains the supported release implementation until parity is validated.
+Opt-in IPv4 mDNS/DNS-SD node
 advertising is implemented, but cross-platform and network interoperability
 still need validation. Discovery remains non-authoritative: Harness verifies a
 selected node using its bearer token, and manual endpoint entry remains
@@ -140,8 +141,8 @@ Rust supports direct HTTPS when both `SANDBOX_TLS_CERTFILE` and
 scheme and listener port; the certificate must be trusted by the Harness and
 include the unique DNS-SD endpoint hostname in its subject alternative names.
 If a reverse proxy terminates TLS, connect to the proxy URL manually because
-mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser
-features remain preview-only and native desktop control is not implemented.
+mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser and
+desktop features remain preview-only.
 The Docker/Kubernetes and release defaults remain Python until the full
 Harness integration suite passes against Rust.
 

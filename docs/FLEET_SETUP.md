@@ -47,6 +47,11 @@ it is not a cloud registry, relay, or cross-network connection. A future remote
 fleet transport can feed the same explicit registration and trust flow, while
 LAN discovery remains usable without internet access or a Trussium Cloud
 account.
+
+To run the Rust port from the repository root, keep the same node environment
+variables and start it with `cargo run --release --manifest-path rust/Cargo.toml`.
+For Rust desktop control, build with `--features desktop` and set
+`SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
 Generate a different approval secret for every node; the example creates 48
 random bytes (above the 32-byte minimum). Treat both values as secrets: do not
 put them in source control, screenshots, or logs. The Harness and Sandbox must
@@ -245,8 +250,9 @@ Desktop controls require both the explicit capability opt-in and corresponding
 allowlist entries:
 
 ```bash
-export SANDBOX_DESKTOP_ENABLED=true
+export SANDBOX_ENABLE_DESKTOP=true
 export SANDBOX_ALLOWED_TOOLS="read_file,search_files,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll"
+cargo run --release --manifest-path rust/Cargo.toml --features desktop
 ```
 
 The host must also have a usable desktop session. On macOS, grant Screen

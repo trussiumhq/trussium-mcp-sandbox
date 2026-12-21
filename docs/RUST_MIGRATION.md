@@ -85,11 +85,13 @@ Even when compiled with `--features desktop`, the `"desktop"` capability and
 `desktop_*` tools are only advertised when `SANDBOX_ENABLE_DESKTOP=true` (or
 `1`) and not excluded by `SANDBOX_ALLOWED_TOOLS`. `desktop_screenshot` is
 read-only, while `desktop_click`, `desktop_type`, `desktop_hotkey`, and
-`desktop_scroll` require fleet approval permits in fleet mode. On Linux, building
-with `--features desktop` requires X11/Wayland/PipeWire development libraries
+`desktop_scroll` require fleet approval permits in fleet mode. This optional
+feature requires Rust 1.88 or later because its Wayland capture dependency uses
+language/library features stabilized in that toolchain. On Linux, building
+with `--features desktop` requires X11/Wayland/PipeWire/EGL development libraries
 (`libxdo-dev`, `libxcb1-dev`, `libxrandr-dev`, `libdbus-1-dev`,
 `libpipewire-0.3-dev`, `libwayland-dev`, `libgbm-dev`, `libdrm-dev`,
-`libclang-dev`, `pkg-config`).
+`libegl1-mesa-dev`, `libclang-dev`, `pkg-config`).
 
 ## Local build and tests
 
