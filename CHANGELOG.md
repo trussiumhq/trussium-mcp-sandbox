@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.13.0 (2026-12-21)
+
+### Features
+
+- **rust**: Add direct TLS support and Dockerfile.rust
+  ([#51](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/51),
+  [`a396d56`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a396d569403c7cb0025a1c2283d092dd1d19b6f7))
+
+
 ## v0.12.0 (2026-12-21)
 
 ### Features
