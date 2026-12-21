@@ -562,7 +562,7 @@ fn effective_hostname(configured: Option<&str>, system: &str, node_id: &str) -> 
     let selected = configured
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| if system_is_loopback { node_id } else { system });
+        .unwrap_or(if system_is_loopback { node_id } else { system });
     let hostname = selected.trim_end_matches('.').to_ascii_lowercase();
     if hostname.ends_with(".local") {
         hostname
