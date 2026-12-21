@@ -23,6 +23,14 @@ mkdir -p workspace
 MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
 ```
 
+`Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` now default to the
+Rust service (`trussium-mcp-sandbox-rs`) for core workspace/coding tools.
+`Dockerfile.python` is retained for the Python + Playwright Chromium image:
+
+```bash
+docker build -f Dockerfile.python -t trussium-mcp-sandbox:python .
+```
+
 Browser automation is an optional capability. For a Python install, install the
 browser extra and its Chromium runtime on the computer that runs the Sandbox:
 
@@ -113,28 +121,27 @@ uv run mypy src tests
 uv run pytest
 ```
 
-## Rust implementation (preview)
+## Rust implementation
 
-An incremental Rust implementation is being developed in [`rust/`](rust/). It
-currently covers the health, node metadata, Prometheus metrics, JSON-RPC
+The Rust service (`trussium-mcp-sandbox-rs`) in [`rust/`](rust/) is now the
+default for `Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml`
+(`Dockerfile.python` is retained for the Python + Playwright image). It covers
+health, node metadata, Prometheus metrics, JSON-RPC
 `ping`/`tools/list`/`tools/call`, and workspace file/shell tools. Its optional
 `browser` feature uses `chromiumoxide` over CDP and requires an installed
 Chrome/Chromium executable; set `SANDBOX_CHROME_PATH` if it is not found
 automatically. Browser tools and the authenticated screenshot WebSocket are
-advertised only when the browser starts. This preview is **not yet
-feature-equivalent** with the Python service: native desktop control is
+advertised only when the browser starts. Native desktop control is
 available through an optional Rust `desktop` feature, and the Rust screenshot
 stream polls PNG frames rather than using Playwright's screencast stream.
-Python remains the supported release implementation until parity is validated.
-IPv4 mDNS/DNS-SD node advertising is implemented, but cross-platform and network
-interoperability still need validation. In Rust, a node with `SANDBOX_NODE_ID`
-and a node bearer token advertises automatically; set `SANDBOX_MDNS_ENABLED=false`
-to disable it. Standalone Rust servers stay quiet unless discovery is explicitly
-enabled. Discovery remains non-authoritative: Harness verifies a selected node
-using its bearer token, and manual endpoint entry remains available when
-multicast is blocked. Python discovery remains opt-in while Python is the
-supported release implementation.
-The Rust preview selects private LAN addresses by enumerating active,
+IPv4 mDNS/DNS-SD node advertising is implemented, and in Rust a node with
+`SANDBOX_NODE_ID` and a node bearer token advertises automatically; set
+`SANDBOX_MDNS_ENABLED=false` to disable it. Standalone Rust servers stay quiet
+unless discovery is explicitly enabled. Discovery remains non-authoritative:
+Harness verifies a selected node using its bearer token, and manual endpoint
+entry remains available when multicast is blocked. Python discovery remains
+opt-in.
+The Rust service selects private LAN addresses by enumerating active,
 non-point-to-point local interfaces, so address selection does not depend on
 resolving the machine hostname through a DNS server. Set
 `SANDBOX_DISCOVERY_INTERFACE` on multi-homed hosts to choose the intended
@@ -144,10 +151,9 @@ Rust supports direct HTTPS when both `SANDBOX_TLS_CERTFILE` and
 scheme and listener port; the certificate must be trusted by the Harness and
 include the unique DNS-SD endpoint hostname in its subject alternative names.
 If a reverse proxy terminates TLS, connect to the proxy URL manually because
-mDNS advertises the Sandbox listener, not a proxy endpoint. Rust browser and
-desktop features remain preview-only.
-The Docker/Kubernetes and release defaults remain Python until the full
-Harness integration suite passes against Rust.
+mDNS advertises the Sandbox listener, not a proxy endpoint. Rust `browser` and
+`desktop` features remain opt-in Cargo features; use `Dockerfile.python` when
+you need the bundled Playwright Chromium container image.
 
 ```bash
 cargo test --manifest-path rust/Cargo.toml

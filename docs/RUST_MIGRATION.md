@@ -1,10 +1,11 @@
 # Rust implementation: migration status
 
-The Rust service is an incremental implementation in this repository. Python
-remains the supported default for local, container, Kubernetes, and published
-releases until Rust demonstrates full contract and operational parity.
+`trussium-mcp-sandbox-rs` is now the default implementation for `Dockerfile`,
+`compose.yaml`, and `deploy/kubernetes.yaml`. `Dockerfile.python` and the
+Python package remain available for the Playwright Chromium container image and
+Python-only workflows.
 
-## Current preview coverage
+## Current coverage
 
 The Rust binary implements:
 
@@ -16,7 +17,7 @@ The Rust binary implements:
 - fleet tool allowlists, fail-closed mutation permits, and bounded workspace output
 - opt-in IPv4 mDNS/DNS-SD advertising with address refresh and graceful unregister
 - direct HTTPS via `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` (using `rustls`, with `https` mDNS scheme)
-- multi-stage container packaging via `Dockerfile.rust`
+- multi-stage container packaging via `Dockerfile` (with `Dockerfile.rust` kept in sync and `Dockerfile.python` retained for the Python + Playwright image)
 
 Workspace file operations use capability-relative filesystem access. This does
 not make `run_command` an operating-system sandbox: approved shell commands run
@@ -166,13 +167,12 @@ uv run python rust/scripts/benchmark_parity.py
 ```
 
 Linux CI runs this check in the `rust` job on every push and pull request.
-Python remains the default implementation until all parity and benchmark
-criteria are signed off.
 
-## Rollout gate
+## Rollout status
 
-Do not change `Dockerfile`, `compose.yaml`, `deploy/kubernetes.yaml`, or release
-artifacts to make Rust the default until all of the following are complete:
+`Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` now default to
+`trussium-mcp-sandbox-rs` (`Dockerfile.python` is retained for the Python +
+Playwright image). The following criteria gate full parity and release cutover:
 
 1. Harness two-node integration passes against Rust: identity, selected-node
    routing, policy, approval/denial, and token rotation.
