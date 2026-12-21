@@ -201,14 +201,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         discovery_scheme,
     ) {
         Ok(Some(mut advertiser)) => {
-            if let Err(error) = advertiser.start() {
-                eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
+            match advertiser.start() {
+                Ok(()) => eprintln!(
+                    "LAN discovery registration submitted for {}; visibility depends on local multicast reachability",
+                    discovery::SERVICE_TYPE
+                ),
+                Err(error) => {
+                    eprintln!("LAN discovery unavailable ({error}); continuing without discovery");
+                }
             }
             // Keep the configured advertiser alive so the periodic refresh
             // can retry registration after multicast or address recovery.
             Some(advertiser)
         }
-        Ok(None) => None,
+        Ok(None) => {
+            let setting = env::var("SANDBOX_MDNS_ENABLED")
+                .or_else(|_| env::var("SANDBOX_DISCOVERY_ENABLED"))
+                .ok();
+            let has_node_id =
+                env::var("SANDBOX_NODE_ID").is_ok_and(|value| !value.trim().is_empty());
+            if let Ok(Some(reason)) =
+                discovery::discovery_disabled_reason(setting.as_deref(), has_node_id)
+            {
+                eprintln!(
+                    "LAN discovery disabled ({reason}); set SANDBOX_MDNS_ENABLED=true with a stable SANDBOX_NODE_ID and node bearer token to advertise this node"
+                );
+            }
+            None
+        }
         Err(error) => {
             eprintln!(
                 "LAN discovery configuration invalid ({error}); continuing without discovery"

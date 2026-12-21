@@ -102,6 +102,13 @@ a later refresh. A host
 must have the node ID and token configured; an unauthenticated Sandbox does not
 advertise.
 
+At startup, `LAN discovery disabled` identifies an absent node ID or an
+explicitly disabled discovery setting. `LAN discovery registration submitted`
+means the local publisher accepted the registration request; it does not prove
+that another device can see the record. If Fleet Settings still finds no node,
+check the startup diagnostic, active LAN interface, multicast/firewall policy,
+and client isolation.
+
 The Rust preview enumerates active, non-point-to-point local network
 interfaces directly to select private IPv4 addresses; it does not resolve the
 machine hostname through a DNS server to find its LAN address. The Python

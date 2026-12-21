@@ -492,15 +492,28 @@ fn validate_node_id(value: &str) -> Result<(), String> {
     Ok(())
 }
 fn discovery_enabled(setting: Option<&str>, has_node_id: bool) -> Result<bool, String> {
-    let Some(setting) = setting else {
-        // A configured fleet node advertises automatically. Standalone servers
-        // remain quiet unless the operator explicitly enables discovery.
-        return Ok(has_node_id);
-    };
-    match setting.trim().to_ascii_lowercase().as_str() {
-        "1" | "true" | "yes" | "on" => Ok(true),
-        "0" | "false" | "no" | "off" | "" => Ok(false),
-        _ => Err("SANDBOX_MDNS_ENABLED must be true or false".into()),
+    Ok(discovery_disabled_reason(setting, has_node_id)?.is_none())
+}
+
+/// Explain why discovery is not active without exposing credentials.
+/// A configured fleet node advertises automatically unless explicitly disabled;
+/// standalone servers stay quiet unless discovery is explicitly enabled.
+pub fn discovery_disabled_reason(
+    setting: Option<&str>,
+    has_node_id: bool,
+) -> Result<Option<&'static str>, String> {
+    match setting.map(|value| value.trim().to_ascii_lowercase()) {
+        Some(value) => match value.as_str() {
+            "1" | "true" | "yes" | "on" => Ok(None),
+            "0" | "false" | "no" | "off" | "" => {
+                Ok(Some("disabled by the discovery environment setting"))
+            }
+            _ => Err("SANDBOX_MDNS_ENABLED must be true or false".into()),
+        },
+        None if has_node_id => Ok(None),
+        None => Ok(Some(
+            "SANDBOX_NODE_ID is not configured; standalone servers do not advertise",
+        )),
     }
 }
 fn validate_hostname(value: &str) -> Result<(), String> {
@@ -880,5 +893,18 @@ mod tests {
         assert!(!discovery_enabled(Some("false"), true).unwrap());
         assert!(discovery_enabled(Some("true"), false).unwrap());
         assert!(discovery_enabled(Some("not-a-bool"), true).is_err());
+    }
+
+    #[test]
+    fn disabled_discovery_explains_standalone_and_explicit_off_states() {
+        assert_eq!(
+            discovery_disabled_reason(None, false).unwrap(),
+            Some("SANDBOX_NODE_ID is not configured; standalone servers do not advertise")
+        );
+        assert_eq!(
+            discovery_disabled_reason(Some("false"), true).unwrap(),
+            Some("disabled by the discovery environment setting")
+        );
+        assert_eq!(discovery_disabled_reason(None, true).unwrap(), None);
     }
 }
