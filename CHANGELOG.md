@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.12.0 (2026-12-21)
+
+### Features
+
+- **rust**: Add parity verification and benchmark harness
+  ([`5517160`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/5517160be12e6faba4220101eb5b45ab5548afdc))
+
+
 ## v0.11.0 (2026-12-20)
 
 ### Bug Fixes
