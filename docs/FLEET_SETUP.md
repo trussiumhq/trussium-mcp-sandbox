@@ -139,7 +139,7 @@ advertisements when strict live-mDNS mode was enabled; the normal fixture-backed
 CI pass does not validate multicast. Physical-device Wi-Fi testing is still
 required, including a run with the internet gateway disconnected.
 
-Both Python and Rust services can serve HTTPS directly when both TLS files are
+The current Rust service can serve HTTPS directly when both TLS files are
 configured and the Harness host trusts the certificate. Rust rejects a
 configuration that provides only one of the two files. Its mDNS record
 advertises the HTTPS scheme and Sandbox listener port; the certificate must
@@ -162,10 +162,11 @@ After receiving the DNS-SD record, the Harness HTTP client asks the host OS to
 resolve the advertised `.local` endpoint. On Linux, an mDNS-capable resolver
 (for example systemd-resolved or Avahi/NSS) must be enabled; some minimal
 distributions do not resolve `.local` names by default. macOS includes Bonjour
-resolution, subject to local-network privacy permissions. On Windows, confirm
-the active network profile and firewall allow local multicast and `.local`
-resolution. If the endpoint name does not resolve, configure the OS resolver
-or add the reachable node IP manually in Harness → Settings → Fleet.
+resolution, subject to local-network privacy permissions. On Windows, local
+multicast must reach the host, while `.local` resolution depends on the OS and
+network configuration; firewall rules alone do not provide a resolver. If the
+endpoint name does not resolve, configure a compatible OS mDNS resolver or add
+the reachable node IP manually in Harness → Settings → Fleet.
 
 Allow the Sandbox process and local-link UDP 5353 through the host firewall.
 Also allow inbound TCP on the configured Sandbox port, restricted to the
