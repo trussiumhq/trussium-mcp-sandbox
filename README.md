@@ -16,6 +16,21 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAd
   * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) or pass `max_dim` to `desktop_screenshot` or `browser_screenshot` to proportionally downscale high-DPI/Retina PNGs for low-context local vision-language models.
   * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the terminal/Python process running the server, and keep host-native approval gates enabled.
 
+## Hosted workspace review
+
+The hosted Cloud control plane can read staged, unstaged, and untracked Git
+changes from the checkout in `WORKSPACE_ROOT`. The Rust container includes
+Git. Configure a distinct, random `SANDBOX_REVIEW_TOKEN` of at least 32 bytes
+for each hosted sandbox and keep this service endpoint internal. The Cloud
+control plane uses that token for `GET /v1/workspace/review`. A missing or
+short token disables the route. The bearer token for MCP tools does not
+grant review access.
+
+The summary returns a bounded file list. Pass both `scope` (one of
+`staged`, `working`, or `untracked`) and the listed `path` as query
+parameters for a bounded patch. The endpoint reads a regular Git checkout
+and reports when a file list or patch hits the preview limit.
+
 ## Local Run (Docker Compose)
 
 ```bash

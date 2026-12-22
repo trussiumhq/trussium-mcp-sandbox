@@ -40,6 +40,7 @@ mod browser;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod discovery;
+mod review;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_FILE_BYTES: usize = 1_048_576;
@@ -65,6 +66,7 @@ struct AppState {
     root_path: PathBuf,
     workspace: Arc<Dir>,
     token: Option<String>,
+    review_token: Option<String>,
     platform_auth: bool,
     node_id: String,
     approval_secret: Option<String>,
@@ -134,6 +136,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .ok()
         .filter(|s| !s.is_empty())
         .or_else(|| env::var("MCP_SANDBOX_TOKEN").ok().filter(|s| !s.is_empty()));
+    let review_token = env::var("SANDBOX_REVIEW_TOKEN")
+        .ok()
+        .filter(|value| value.len() >= 32);
     let fleet_mode = env::var_os("SANDBOX_NODE_ID").is_some();
     let allowed_tools = configured_tools(fleet_mode);
     let approval_state_path = env::var_os("SANDBOX_APPROVAL_STATE_PATH")
@@ -171,6 +176,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         root_path: root,
         workspace: Arc::new(workspace),
         token,
+        review_token,
         platform_auth: env_bool("CLOUD_RUN_IAM_AUTH"),
         node_id,
         approval_secret,
@@ -295,7 +301,8 @@ fn router(state: AppState) -> Router {
         .route("/health/live", get(health_live))
         .route("/node/info", get(node_info))
         .route("/metrics", get(metrics))
-        .route("/v1/mcp", post(mcp));
+        .route("/v1/mcp", post(mcp))
+        .route("/v1/workspace/review", get(review::workspace_review));
     #[cfg(feature = "browser")]
     let router = router.route("/v1/browser/stream", get(browser_stream));
     router.with_state(state)
@@ -1614,6 +1621,7 @@ mod tests {
             root_path: root.to_path_buf(),
             workspace: Arc::new(Dir::open_ambient_dir(root, ambient_authority()).unwrap()),
             token: token.map(str::to_string),
+            review_token: None,
             platform_auth: false,
             node_id: "node-a".into(),
             approval_secret: Some("a".repeat(40)),
@@ -1639,6 +1647,138 @@ mod tests {
             #[cfg(feature = "desktop")]
             desktop_enabled: false,
         }
+    }
+
+    fn review_git(root: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .output()
+            .expect("git must be available to test checkout review");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    async fn review_get(app: Router, query: &str, token: Option<&str>) -> (StatusCode, Value) {
+        let mut request =
+            axum::http::Request::builder().uri(format!("/v1/workspace/review{query}"));
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let response = app
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = response.status();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn hosted_review_returns_working_staged_and_untracked_patches() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        review_git(&root, &["init", "-b", "main"]);
+        fs::write(root.join("tracked.txt"), "base\n").unwrap();
+        review_git(&root, &["add", "tracked.txt"]);
+        review_git(
+            &root,
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-m",
+                "initial",
+            ],
+        );
+        fs::write(root.join("tracked.txt"), "staged\n").unwrap();
+        review_git(&root, &["add", "tracked.txt"]);
+        fs::write(root.join("tracked.txt"), "working\n").unwrap();
+        fs::write(root.join("odd [name].txt"), "new file\n").unwrap();
+
+        let secret = "private-review-fixture-credential";
+        let mut actual = state(&root, Some("mcp-fixture-credential"), true);
+        assert_eq!(
+            review_get(router(actual.clone()), "", Some(secret)).await.0,
+            StatusCode::NOT_FOUND
+        );
+        actual.review_token = Some(secret.into());
+        let app = router(actual);
+        assert_eq!(
+            review_get(app.clone(), "", Some("mcp-fixture-credential"))
+                .await
+                .0,
+            StatusCode::UNAUTHORIZED
+        );
+
+        let (status, summary) = review_get(app.clone(), "", Some(secret)).await;
+        assert_eq!(status, StatusCode::OK, "{summary}");
+        assert_eq!(summary["branch"], "main");
+        for (scope, path, line) in [
+            ("staged", "tracked.txt", "+staged"),
+            ("working", "tracked.txt", "+working"),
+            ("untracked", "odd%20%5Bname%5D.txt", "+new file"),
+        ] {
+            assert!(
+                summary["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|file| file["scope"] == scope)
+            );
+            let query = format!("?scope={scope}&path={path}");
+            let (status, patch) = review_get(app.clone(), &query, Some(secret)).await;
+            assert_eq!(status, StatusCode::OK, "{patch}");
+            assert!(patch["patch"].as_str().unwrap().contains(line), "{patch}");
+        }
+        assert_eq!(
+            review_get(
+                app.clone(),
+                "?scope=working&path=../elsewhere",
+                Some(secret)
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST,
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn hosted_review_does_not_execute_checkout_git_filters() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        review_git(&root, &["init", "-b", "main"]);
+        fs::write(root.join("tracked.txt"), "base\n").unwrap();
+        review_git(&root, &["add", "tracked.txt"]);
+        fs::write(root.join(".gitattributes"), "*.txt filter=external\n").unwrap();
+        review_git(
+            &root,
+            &[
+                "config",
+                "filter.external.clean",
+                "touch side-effect && cat",
+            ],
+        );
+        fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+
+        let secret = "private-review-fixture-credential";
+        let mut actual = state(&root, None, true);
+        actual.review_token = Some(secret.into());
+        let app = router(actual);
+        let (status, patch) =
+            review_get(app, "?scope=working&path=tracked.txt", Some(secret)).await;
+        assert_eq!(status, StatusCode::OK, "{patch}");
+        assert!(
+            patch["patch"].as_str().unwrap().contains("+changed"),
+            "{patch}"
+        );
+        assert!(!root.join("side-effect").exists());
     }
 
     async fn request(

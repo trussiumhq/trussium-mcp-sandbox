@@ -35,8 +35,8 @@ futures-util = { version = "0.3", optional = true }
 image = { version = "0.25", default-features = false, features = ["png"], optional = true }
 enigo = { version = "0.3", optional = true }
 xcap = { version = "0.8", optional = true }
+tempfile = "3"
 
 [dev-dependencies]
 http-body-util = "0.1"
 tower = { version = "0.5", features = ["util"] }
-tempfile = "3"

@@ -17,6 +17,7 @@ FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    git \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /build/rust/target/release/trussium-mcp-sandbox-rs /usr/local/bin/trussium-mcp-sandbox-rs
