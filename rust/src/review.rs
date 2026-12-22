@@ -186,7 +186,12 @@ async fn review(state: &AppState, query: ReviewQuery) -> Result<Value, ReviewErr
                         ));
                     }
                     output(
-                        diff(&mut cmd).args(["--no-index", "--", "/dev/null", &path]),
+                        diff(&mut cmd).args([
+                            "--no-index",
+                            "--",
+                            if cfg!(windows) { "NUL" } else { "/dev/null" },
+                            &path,
+                        ]),
                         &[0, 1],
                     )
                     .await?
