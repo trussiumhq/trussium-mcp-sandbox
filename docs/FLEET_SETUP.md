@@ -141,8 +141,8 @@ required, including a run with the internet gateway disconnected.
 
 The current Rust service can serve HTTPS directly when both TLS files are
 configured and the Harness host trusts the certificate. Rust rejects a
-configuration that provides only one of the two files. Its mDNS record
-advertises the HTTPS scheme and Sandbox listener port; the certificate must
+configuration that provides only one of the two files. Its mDNS record advertises
+the HTTPS scheme and Sandbox listener port; the certificate must
 include the unique DNS-SD endpoint hostname in its subject alternative names.
 If a reverse proxy terminates TLS for Rust, connect manually to the proxy's
 HTTPS URL because mDNS advertises the Sandbox listener, not the proxy endpoint.
