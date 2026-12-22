@@ -2,6 +2,27 @@
 
 <!-- version list -->
 
+## v0.15.4 (2026-12-22)
+
+### Bug Fixes
+
+- **rust**: Align discovery host identity
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Align mDNS and authenticated hostnames
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Ignore loopback discovery overrides
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Satisfy clippy hostname fallback
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+
 ## v0.15.3 (2026-12-21)
 
 ### Bug Fixes
