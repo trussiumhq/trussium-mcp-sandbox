@@ -1,9 +1,11 @@
 //! Read-only review of the hosted checkout.
 
+#[cfg(windows)]
+use std::path::Prefix;
 use std::{
     env, fs,
     io::{self, Read},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     process::Stdio,
 };
 
@@ -140,7 +142,10 @@ async fn review(state: &AppState, query: ReviewQuery) -> Result<Value, ReviewErr
 
     let command = || {
         let mut cmd = git(root, snapshot.path());
-        cmd.env("GIT_OBJECT_DIRECTORY", git_dir.join("objects"));
+        cmd.env(
+            "GIT_OBJECT_DIRECTORY",
+            git_compatible_path(&git_dir.join("objects")),
+        );
         cmd
     };
 
@@ -268,7 +273,7 @@ fn copy_metadata(
 
 fn git(root: &Path, git_dir: &Path) -> Command {
     let mut cmd = Command::new("git");
-    cmd.current_dir(root)
+    cmd.current_dir(git_compatible_path(root))
         .env_clear()
         .env("PATH", env::var_os("PATH").unwrap_or_default())
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -290,14 +295,49 @@ fn git(root: &Path, git_dir: &Path) -> Command {
             "core.untrackedCache=false",
         ])
         .arg("--git-dir")
-        .arg(git_dir)
+        .arg(git_compatible_path(git_dir))
         .arg("--work-tree")
-        .arg(root);
+        .arg(git_compatible_path(root));
     #[cfg(windows)]
     if let Some(system_root) = env::var_os("SYSTEMROOT") {
         cmd.env("SYSTEMROOT", system_root);
     }
     cmd
+}
+
+fn git_compatible_path(path: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let mut components = path.components();
+        let Some(Component::Prefix(prefix)) = components.next() else {
+            return path.to_path_buf();
+        };
+        let mut compatible = PathBuf::new();
+        match prefix.kind() {
+            Prefix::VerbatimDisk(drive) => compatible.push(format!("{}:", char::from(drive))),
+            Prefix::VerbatimUNC(server, share) => {
+                compatible.push(format!(
+                    r"\\{}\{}",
+                    server.to_string_lossy(),
+                    share.to_string_lossy()
+                ));
+            }
+            _ => return path.to_path_buf(),
+        }
+        for component in components {
+            if matches!(component, Component::RootDir)
+                && matches!(prefix.kind(), Prefix::VerbatimUNC(_, _))
+            {
+                continue;
+            }
+            compatible.push(component.as_os_str());
+        }
+        compatible
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_path_buf()
+    }
 }
 
 fn diff(cmd: &mut Command) -> &mut Command {
