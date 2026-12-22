@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v0.16.0 (2026-12-22)
+
+### Continuous Integration
+
+- Use stable Intel macOS runner ([#72](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/72),
+  [`3a93120`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a93120fee939f685393b0602b361443006a6b73))
+
+### Documentation
+
+- Clarify live mDNS validation limits
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify mDNS registration status
+  ([#74](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/74),
+  [`742a1cf`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/742a1cfc1a1bc38af685f9799d5812e1273a85b5))
+
+- Clarify Rust macOS permissions ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify Rust Sandbox firewall guidance
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify Windows mDNS resolution limits
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+### Features
+
+- Validate native desktop control across platforms
+  ([#76](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/76),
+  [`308a600`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/308a60041aaca27fa10204f5d0f3b407dabb52c6))
+
+
 ## v0.15.4 (2026-12-22)
 
 ### Bug Fixes
