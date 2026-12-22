@@ -112,8 +112,13 @@ jobs:
         run: python rust/scripts/browser_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
 
   rust-desktop:
-    name: Rust optional desktop feature
-    runs-on: ubuntu-24.04
+    name: Rust optional desktop feature (${{ matrix.os }})
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.88.0
@@ -123,6 +128,7 @@ jobs:
         with:
           workspaces: rust -> target
       - name: Install Linux desktop automation dev libraries
+        if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \

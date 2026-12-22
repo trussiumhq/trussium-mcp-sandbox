@@ -54,6 +54,20 @@ variables and start it with `cargo run --release --manifest-path rust/Cargo.toml
 The variables must be exported in the same shell that starts the process; a
 successful build does not configure the running server. If startup says
 `SANDBOX_NODE_ID is not configured`, set the ID and token before running it.
+Browser control is an optional Rust build feature and requires Chrome or
+Chromium installed on the node. Start a browser-enabled node with:
+
+```bash
+SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,browser_navigate,browser_click,browser_type,browser_type_text,browser_press_key,browser_screenshot" \
+SANDBOX_CHROME_PATH="/path/to/chrome" \
+  cargo run --release --manifest-path rust/Cargo.toml --features browser
+```
+
+Browser tools are not added to the default fleet allowlist. Include only the
+browser actions this node should be able to perform in
+`SANDBOX_ALLOWED_TOOLS`, as in the example above. Restart the Sandbox after
+changing its build or environment; the Harness learns capabilities and
+effective permissions from the running node after it reconnects.
 For Rust desktop control, build with `--features desktop` and set
 `SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
 Generate a different approval secret for every node; the example creates 48
@@ -276,14 +290,23 @@ allowlist entries:
 
 ```bash
 export SANDBOX_ENABLE_DESKTOP=true
-export SANDBOX_ALLOWED_TOOLS="read_file,search_files,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll"
+export SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll,app_list_windows,app_focus"
 cargo run --release --manifest-path rust/Cargo.toml --features desktop
 ```
+
+For native application control, the Harness can ask the Sandbox to list visible
+windows and focus or launch an application by its display name (for example,
+`TextEdit` or `Calculator`). You do not need to provide an executable path for
+each application. After it is focused, desktop screenshot, click, type, hotkey,
+and scroll tools operate on that node's active desktop session. This is
+separate from browser automation, which controls the Sandbox's browser session
+rather than the worker's existing desktop browser window.
 
 The host must also have a usable desktop session. On macOS, grant Screen
 Recording and Accessibility permissions to the process running the Sandbox. On
 Linux, configure a supported X11, Wayland, or Xvfb backend and its display
-environment. Browser automation is separate from desktop control.
+environment. Grant only the node tools needed for the task; desktop input
+tools can interact with any application in that desktop session.
 
 The Harness sends each run's actions only to its selected node; an offline or
 unauthorized node fails closed rather than redirecting actions elsewhere. Node
