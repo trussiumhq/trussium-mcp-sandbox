@@ -144,9 +144,13 @@ is not connected or modified. CI attempts live mDNS; when multicast or native
 fixture plus loopback resolver shim. The latest GitHub-hosted Rust CI run
 observed the two live mDNS advertisements but used that test-only loopback
 shim for endpoint requests. This validates advertisement and Harness routing,
-not native `.local` resolution or discovery between physical devices. Set
-`TRUSSIUM_REQUIRE_LIVE_MDNS=1` to require live mDNS and native hostname
-resolution on a multicast-capable network.
+not native `.local` resolution or discovery between physical devices.
+`TRUSSIUM_REQUIRE_LIVE_MDNS=1` requires observed live DNS-SD records; the smoke
+still uses its loopback resolver shim for endpoint requests. There is no strict
+native `.local` resolution mode in this smoke yet, so native hostname resolution
+must be checked separately on each target OS. Keep the physical Wi-Fi checks
+listed in [Fleet setup](FLEET_SETUP.md) marked unverified until they are run on
+two real devices, including with the internet gateway disconnected.
 
 `harness_fail_closed_smoke.py` rotates one node's bearer token, verifies the
 old token is rejected and registration reports `authentication_failed`, then
