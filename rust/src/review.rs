@@ -312,13 +312,23 @@ fn diff(cmd: &mut Command) -> &mut Command {
 }
 
 async fn output(cmd: &mut Command, exit_codes: &[i32]) -> Result<(Vec<u8>, bool), ReviewError> {
+    #[cfg(test)]
+    let diagnostic = format!("{cmd:?}");
     let mut child = cmd
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if cfg!(test) {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .kill_on_drop(true)
         .spawn()
-        .map_err(|_| UNAVAILABLE)?;
+        .map_err(|_error| {
+            #[cfg(test)]
+            eprintln!("Git review could not start {diagnostic}: {_error}");
+            UNAVAILABLE
+        })?;
     let stdout = child.stdout.take().ok_or(UNAVAILABLE)?;
     let mut bytes = Vec::new();
     stdout
@@ -333,6 +343,15 @@ async fn output(cmd: &mut Command, exit_codes: &[i32]) -> Result<(Vec<u8>, bool)
     }
     let status = child.wait().await.map_err(|_| UNAVAILABLE)?;
     if !status.code().is_some_and(|code| exit_codes.contains(&code)) {
+        #[cfg(test)]
+        if let Some(mut stderr) = child.stderr.take() {
+            let mut details = Vec::new();
+            let _ = stderr.read_to_end(&mut details).await;
+            eprintln!(
+                "Git review failed {diagnostic} with {status}: {}",
+                String::from_utf8_lossy(&details)
+            );
+        }
         return Err(UNAVAILABLE);
     }
     Ok((bytes, false))
