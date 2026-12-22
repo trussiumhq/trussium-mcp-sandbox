@@ -121,14 +121,12 @@ that another device can see the record. If Fleet Settings still finds no node,
 check the startup diagnostic, active LAN interface, multicast/firewall policy,
 and client isolation.
 
-The Rust preview enumerates active, non-point-to-point local network
+The current Rust Sandbox enumerates active, non-point-to-point local network
 interfaces directly to select private IPv4 addresses; it does not resolve the
-machine hostname through a DNS server to find its LAN address. The Python
-implementation also enumerates local adapters directly through `ifaddr`, so
-advertising does not depend on hostname resolution. The friendly hostname is an
-identity label, while DNS-SD supplies a separate `.local` endpoint. On
-multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the intended LAN
-for both the advertised address and multicast traffic.
+machine hostname through a DNS server to find its LAN address. The friendly
+hostname is an identity label, while DNS-SD supplies a separate `.local`
+endpoint. On multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the
+intended LAN for both the advertised address and multicast traffic.
 
 Rust logs that registration was queued separately from a confirmed multicast
 announcement. A log stating that the Trussium service was announced on an
@@ -174,8 +172,8 @@ Also allow inbound TCP on the configured Sandbox port, restricted to the
 trusted LAN where possible:
 
 - **macOS:** In System Settings → Network → Firewall → Options, allow incoming
-  connections for the Python/Trussium Sandbox process. Keep local-network
-  multicast enabled.
+  connections for the Rust Sandbox executable (`trussium-mcp-sandbox-rs`).
+  Keep local-network multicast enabled.
 
   On macOS 15 and later, Bonjour is subject to Local Network privacy. Apple
   automatically allows command-line tools launched from Terminal or SSH, so a
@@ -183,7 +181,12 @@ trusted LAN where possible:
   Security → Local Network**. For packaged processes requiring consent, macOS
   attributes the request to its responsible app. See [Apple’s local network
   privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
-- **Windows:** In an elevated PowerShell, replace `192.168.1.0/24` with the
+- **Windows:** The firewall rules below allow mDNS and Sandbox TCP traffic;
+  they do not install or enable a `.local` resolver. Name resolution depends
+  on the Windows version and network configuration. If the advertised
+  endpoint hostname does not resolve on the Harness host, configure a
+  compatible mDNS resolver or use the manual endpoint fallback in Fleet
+  Settings. In an elevated PowerShell, replace `192.168.1.0/24` with the
   trusted LAN CIDR and `8080` with the configured port:
 
   ```powershell
