@@ -62,17 +62,7 @@ impl DiscoveryConfig {
         if port == 0 {
             return Err("Sandbox discovery port must be between 1 and 65535".into());
         }
-        let hostname = env::var("SANDBOX_MDNS_HOSTNAME")
-            .or_else(|_| env::var("SANDBOX_DISCOVERY_HOSTNAME"))
-            .unwrap_or_else(|_| system_hostname())
-            .trim()
-            .trim_end_matches('.')
-            .to_ascii_lowercase();
-        let hostname = if hostname.ends_with(".local") {
-            hostname
-        } else {
-            format!("{hostname}.local")
-        };
+        let hostname = configured_hostname(&node_id);
         validate_hostname(&hostname)?;
         let interface = match env::var("SANDBOX_DISCOVERY_INTERFACE") {
             Ok(raw) if !raw.trim().is_empty() => {
@@ -549,7 +539,44 @@ fn is_private_lan(ip: Ipv4Addr) -> bool {
 fn system_hostname() -> String {
     env::var("HOSTNAME")
         .or_else(|_| env::var("COMPUTERNAME"))
+        .or_else(|_| sysinfo::System::host_name().ok_or(env::VarError::NotPresent))
         .unwrap_or_else(|_| "localhost".into())
+}
+/// Resolve one operator-facing hostname for both DNS-SD and authenticated
+/// `/node/info`. Some launch environments expose `localhost` as HOSTNAME even
+/// though the Sandbox has a stable node ID and a usable LAN DNS-SD target.
+pub fn configured_hostname(node_id: &str) -> String {
+    let configured = env::var("SANDBOX_MDNS_HOSTNAME")
+        .or_else(|_| env::var("SANDBOX_DISCOVERY_HOSTNAME"))
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    effective_hostname(configured.as_deref(), &system_hostname(), node_id)
+}
+
+fn effective_hostname(configured: Option<&str>, system: &str, node_id: &str) -> String {
+    let system = system.trim().trim_end_matches('.');
+    let system_is_loopback = is_loopback_hostname(system);
+    let configured = configured
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && !is_loopback_hostname(value));
+    let selected = configured.unwrap_or(if system_is_loopback { node_id } else { system });
+    let hostname = selected.trim_end_matches('.').to_ascii_lowercase();
+    if hostname.ends_with(".local") {
+        hostname
+    } else {
+        format!("{hostname}.local")
+    }
+}
+
+fn is_loopback_hostname(value: &str) -> bool {
+    matches!(
+        value
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
+        "localhost" | "localhost.local" | "localhost.localdomain"
+    )
 }
 fn sha256_hex(input: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -562,6 +589,42 @@ fn sha256_hex(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn configured_hostname_uses_node_id_when_system_reports_loopback() {
+        assert_eq!(
+            effective_hostname(None, "localhost", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(None, "localhost.local.", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost"), "localhost", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost.local."), "localhost", "worker-1"),
+            "worker-1.local"
+        );
+        assert_eq!(
+            effective_hostname(Some("localhost"), "worker-1-host", "worker-1"),
+            "worker-1-host.local"
+        );
+    }
+
+    #[test]
+    fn configured_hostname_preserves_explicit_and_real_system_names() {
+        assert_eq!(
+            effective_hostname(Some("desk.local."), "localhost", "worker-1"),
+            "desk.local"
+        );
+        assert_eq!(
+            effective_hostname(None, "studio-mac.local.", "worker-1"),
+            "studio-mac.local"
+        );
+    }
 
     #[derive(Default)]
     struct FakeEvents {

@@ -91,9 +91,15 @@ Discovery never selects a run target or grants tool permissions.
 Use `SANDBOX_MDNS_HOSTNAME` to choose the canonical host label advertised and
 returned by authenticated `/node/info`; it takes precedence over the legacy
 `SANDBOX_DISCOVERY_HOSTNAME` setting. If neither is set, the system hostname is
-used. Both mDNS advertising and authenticated identity use the same hostname
-normalization. DNS-SD publishes a separate, unique endpoint hostname derived
-from the friendly hostname plus a stable digest of the node ID; this avoids
+used. Loopback names such as `localhost` are never advertised as a node's
+friendly name: if the system hostname or an explicit hostname setting resolves
+to a loopback name, the Sandbox falls back to its stable `SANDBOX_NODE_ID` (or
+the real system hostname when one is available). DNS-SD advertising and
+authenticated `/node/info` use the same resolver so a host cannot advertise one
+name and authenticate as another. Set `SANDBOX_MDNS_HOSTNAME` when you want a
+particular friendly name, and restart the Sandbox after changing it. DNS-SD
+publishes a separate, unique endpoint hostname derived from the friendly
+hostname plus a stable digest of the node ID; this avoids
 name collisions while preserving the friendly identity. The Harness uses the
 endpoint hostname for network requests and TLS verification. Configure
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` to make the actual Sandbox
