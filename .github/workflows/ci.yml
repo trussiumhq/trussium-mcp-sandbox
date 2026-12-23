@@ -16,7 +16,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        # macOS compilation, tests, and the 11.0 deployment-floor check run in
+        # rust-desktop below, including an Intel cross-compile from Apple Silicon.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       # Keep the Rust binary usable on the macOS 11 worker even though the
