@@ -18,8 +18,7 @@ if ($hasPairCode) {
 } else {
   Set-Content -Path (Join-Path $release "trussium-mcp-sandbox-rs.exe") -Value "test binary"
 }
-$script:taskPresent = $false
-$script:taskState = "Ready"
+$global:TrussiumInstallerTestTasks = @{}
 $script:promptCount = 0
 
 function Read-Host([string]$Prompt) {
@@ -29,11 +28,11 @@ function Read-Host([string]$Prompt) {
 }
 function New-ScheduledTaskAction { param($Execute, $Argument) return [pscustomobject]@{ Execute = $Execute; Argument = $Argument } }
 function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) return [pscustomobject]@{ AtLogOn = $AtLogOn.IsPresent; User = $User } }
-function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Description, [switch]$Force) $script:taskPresent = $true }
-function Get-ScheduledTask { param($TaskName, $ErrorAction) if ($script:taskPresent) { return [pscustomobject]@{ TaskName = $TaskName; State = $script:taskState } }; return $null }
-function Start-ScheduledTask { param($TaskName) $script:taskState = "Running" }
-function Stop-ScheduledTask { param($TaskName, $ErrorAction) $script:taskState = "Ready" }
-function Unregister-ScheduledTask { param($TaskName, $Confirm) $script:taskPresent = $false }
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Description, [switch]$Force) $global:TrussiumInstallerTestTasks[$TaskName] = "Ready" }
+function Get-ScheduledTask { param($TaskName, $ErrorAction) if ($global:TrussiumInstallerTestTasks.ContainsKey($TaskName)) { return [pscustomobject]@{ TaskName = $TaskName; State = $global:TrussiumInstallerTestTasks[$TaskName] } }; return $null }
+function Start-ScheduledTask { param($TaskName) $global:TrussiumInstallerTestTasks[$TaskName] = "Running" }
+function Stop-ScheduledTask { param($TaskName, $ErrorAction) if ($global:TrussiumInstallerTestTasks.ContainsKey($TaskName)) { $global:TrussiumInstallerTestTasks[$TaskName] = "Ready" } }
+function Unregister-ScheduledTask { param($TaskName, $Confirm) $global:TrussiumInstallerTestTasks.Remove($TaskName) | Out-Null }
 
 try {
   & (Join-Path $release "install-worker.ps1") | Out-Null
@@ -64,5 +63,6 @@ try {
   Write-Host "Windows installer and service lifecycle smoke passed."
 }
 finally {
+  Remove-Variable TrussiumInstallerTestTasks -Scope Global -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }
