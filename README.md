@@ -32,6 +32,20 @@ The summary returns a bounded file list. Pass both `scope` (one of
 parameters for a bounded patch. The endpoint reads a regular Git checkout
 and reports when a file list or patch hits the preview limit.
 
+## Updates
+
+There are two update paths with separate trust checks. Harness worker updates
+use the release's Ed25519-signed manifest and a supervised updater for
+supported package installs. The optional `update_sandbox` MCP tool downloads a
+GitHub release archive, verifies its checksum and GitHub Actions Sigstore
+attestation, then stages and health-checks the new binary. It is disabled by
+default; enabling it requires `SANDBOX_ENABLE_SELF_UPDATE=true`, fleet mode, an
+approval secret, and an allowlist entry for `update_sandbox`. It is unavailable
+when systemd or launchd supervises the process. A single node briefly
+disconnects during restart. Kubernetes workers should be updated through a
+signed image and Deployment or Operator rollout, not by a pod replacing its
+own binary.
+
 ## Local Run (Docker Compose)
 
 ```bash

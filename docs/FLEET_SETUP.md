@@ -212,6 +212,24 @@ node. The feature is implemented in both repositories, but end-to-end package
 activation and rollback still require successful release-workflow and
 installed-worker validation before being described as verified.
 
+The optional MCP `update_sandbox` tool is a separate update path. It fetches a
+GitHub release archive, checks the SHA-256 checksum and GitHub Actions Sigstore
+attestation, stages the executable, and starts a short-lived helper to restart
+and health-check the same node with rollback on failure. It is disabled unless
+`SANDBOX_ENABLE_SELF_UPDATE=true`; it is only advertised when the node is in
+fleet mode, has an approval secret, and its tool allowlist includes
+`update_sandbox`. The Harness must still approve the mutating tool. This path
+is unavailable when systemd or launchd supervises the process, because the
+service manager must own restart and rollback. The worker-relay update path
+above is intended for packaged workers with the matching updater service.
+
+Kubernetes pods should not use this self-update tool. Update the image through
+the signed release workflow and let Kubernetes or the Operator perform a
+rolling Deployment update; each replica then follows normal readiness and
+rollout behavior. In-cluster workers use Kubernetes Service DNS and TLS, not
+LAN mDNS. One replica may restart during a rollout; availability depends on
+replica count, readiness configuration, and disruption policy.
+
 Authenticated `GET /v1/updates/status` reports the worker's version, target,
 manual policy, current state/progress, and whether remote activation is
 available. It is a read-only capability/status endpoint; update creation,
@@ -261,9 +279,15 @@ Discovery never selects a run target or grants tool permissions.
 Use `SANDBOX_MDNS_HOSTNAME` to choose the canonical host label advertised and
 returned by authenticated `/node/info`; it takes precedence over the legacy
 `SANDBOX_DISCOVERY_HOSTNAME` setting. If neither is set, the system hostname is
-used. Both mDNS advertising and authenticated identity use the same hostname
-normalization. DNS-SD publishes a separate, unique endpoint hostname derived
-from the friendly hostname plus a stable digest of the node ID; this avoids
+used. Loopback names such as `localhost` are never advertised as a node's
+friendly name: if the system hostname or an explicit hostname setting resolves
+to a loopback name, the Sandbox falls back to its stable `SANDBOX_NODE_ID` (or
+the real system hostname when one is available). DNS-SD advertising and
+authenticated `/node/info` use the same resolver so a host cannot advertise one
+name and authenticate as another. Set `SANDBOX_MDNS_HOSTNAME` when you want a
+particular friendly name, and restart the Sandbox after changing it. DNS-SD
+publishes a separate, unique endpoint hostname derived from the friendly
+hostname plus a stable digest of the node ID; this avoids
 name collisions while preserving the friendly identity. The Harness uses the
 endpoint hostname for network requests and TLS verification. Configure
 `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` to make the actual Sandbox
@@ -285,27 +309,25 @@ that another device can see the record. If Fleet Settings still finds no node,
 check the startup diagnostic, active LAN interface, multicast/firewall policy,
 and client isolation.
 
-The Rust preview enumerates active, non-point-to-point local network
+The current Rust Sandbox enumerates active, non-point-to-point local network
 interfaces directly to select private IPv4 addresses; it does not resolve the
-machine hostname through a DNS server to find its LAN address. The Python
-implementation also enumerates local adapters directly through `ifaddr`, so
-advertising does not depend on hostname resolution. The friendly hostname is an
-identity label, while DNS-SD supplies a separate `.local` endpoint. On
-multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the intended LAN
-for both the advertised address and multicast traffic.
+machine hostname through a DNS server to find its LAN address. The friendly
+hostname is an identity label, while DNS-SD supplies a separate `.local`
+endpoint. On multi-homed machines, set `SANDBOX_DISCOVERY_INTERFACE` to use the
+intended LAN for both the advertised address and multicast traffic.
 
-Rust logs that registration was queued separately from a confirmed multicast
-announcement. A log stating that the Trussium service was announced on an
-interface confirms the local daemon sent it; daemon errors are reported during
-the periodic refresh. A queued registration or absence of an error does not
-prove that another device can receive it. Verify discovery from the Harness on
-the same LAN; multicast filters and client isolation can still block delivery.
+The Rust Sandbox logs when it submits registration to the local mDNS daemon.
+The daemon may report that registration is queued and later report a matching
+service announcement on an interface. That announcement confirms the local
+daemon sent it; it does not prove that another device received it. Daemon errors
+are reported during periodic refresh. Verify discovery from the Harness on the
+same LAN; multicast filters and client isolation can still block delivery.
 The GitHub-hosted Ubuntu runner used for current CI did not receive the two
 advertisements when strict live-mDNS mode was enabled; the normal fixture-backed
 CI pass does not validate multicast. Physical-device Wi-Fi testing is still
 required, including a run with the internet gateway disconnected.
 
-Both Python and Rust services can serve HTTPS directly when both TLS files are
+The current Rust service can serve HTTPS directly when both TLS files are
 configured and the Harness host trusts the certificate. Rust rejects a
 configuration that provides only one of the two files. Its mDNS record
 advertises the HTTPS scheme and Sandbox listener port; the certificate must
@@ -328,18 +350,19 @@ After receiving the DNS-SD record, the Harness HTTP client asks the host OS to
 resolve the advertised `.local` endpoint. On Linux, an mDNS-capable resolver
 (for example systemd-resolved or Avahi/NSS) must be enabled; some minimal
 distributions do not resolve `.local` names by default. macOS includes Bonjour
-resolution, subject to local-network privacy permissions. On Windows, confirm
-the active network profile and firewall allow local multicast and `.local`
-resolution. If the endpoint name does not resolve, configure the OS resolver
-or add the reachable node IP manually in Harness → Settings → Fleet.
+resolution, subject to local-network privacy permissions. On Windows, local
+multicast must reach the host, while `.local` resolution depends on the OS and
+network configuration; firewall rules alone do not provide a resolver. If the
+endpoint name does not resolve, configure a compatible OS mDNS resolver or add
+the reachable node IP manually in Harness → Settings → Fleet.
 
 Allow the Sandbox process and local-link UDP 5353 through the host firewall.
 Also allow inbound TCP on the configured Sandbox port, restricted to the
 trusted LAN where possible:
 
 - **macOS:** In System Settings → Network → Firewall → Options, allow incoming
-  connections for the Python/Trussium Sandbox process. Keep local-network
-  multicast enabled.
+  connections for the Rust Sandbox executable (`trussium-mcp-sandbox-rs`).
+  Keep local-network multicast enabled.
 
   On macOS 15 and later, Bonjour is subject to Local Network privacy. Apple
   automatically allows command-line tools launched from Terminal or SSH, so a
@@ -347,7 +370,12 @@ trusted LAN where possible:
   Security → Local Network**. For packaged processes requiring consent, macOS
   attributes the request to its responsible app. See [Apple’s local network
   privacy guidance](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy).
-- **Windows:** In an elevated PowerShell, replace `192.168.1.0/24` with the
+- **Windows:** The firewall rules below allow mDNS and Sandbox TCP traffic;
+  they do not install or enable a `.local` resolver. Name resolution depends
+  on the Windows version and network configuration. If the advertised
+  endpoint hostname does not resolve on the Harness host, configure a
+  compatible mDNS resolver or use the manual endpoint fallback in Fleet
+  Settings. In an elevated PowerShell, replace `192.168.1.0/24` with the
   trusted LAN CIDR and `8080` with the configured port:
 
   ```powershell

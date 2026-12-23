@@ -3,13 +3,24 @@ name: Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_preview:
+        description: Build and attest preview binaries without publishing a release
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.semantic_release.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,6 +31,185 @@ jobs:
           python-version: "3.12"
       - run: uv sync
       - name: Create tag and GitHub release
+        id: semantic_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: uv run semantic-release version
+        run: |
+          output="$(uv run semantic-release version 2>&1)"
+          printf '%s\n' "$output"
+          version="$(sed -n 's/^The next version is: \([^! ]*\).*/\1/p' <<<"$output" | tail -n 1)"
+          tag=""
+          if [[ -n "$version" ]]; then
+            tag="v${version}"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  rust-binary:
+    needs: release
+    if: >-
+      always() && (needs.release.outputs.tag != '' || github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_preview))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            asset: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            asset: windows-x86_64
+            target: x86_64-pc-windows-msvc
+          - runner: macos-15-intel
+            asset: macos-universal
+            target: universal-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag || github.sha }}
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'x86_64-apple-darwin,aarch64-apple-darwin' || matrix.target }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install Linux desktop automation build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
+            libpipewire-0.3-dev libwayland-dev libgbm-dev libdrm-dev \
+            libegl1-mesa-dev libclang-dev pkg-config
+      - name: Build Rust Sandbox (Linux and Windows)
+        if: matrix.target != 'universal-apple-darwin'
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target ${{ matrix.target }}
+      - name: Build universal Rust Sandbox (macOS)
+        if: matrix.target == 'universal-apple-darwin'
+        shell: bash
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target x86_64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target aarch64-apple-darwin
+          mkdir -p dist
+          lipo -create \
+            rust/target/x86_64-apple-darwin/release/trussium-mcp-sandbox-rs \
+            rust/target/aarch64-apple-darwin/release/trussium-mcp-sandbox-rs \
+            -output dist/trussium-mcp-sandbox-rs
+      - name: Package and checksum
+        env:
+          BUILD_LABEL: ${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [[ "${{ matrix.target }}" != "universal-apple-darwin" ]]; then
+            binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+            if [[ "${{ runner.os }}" == "Windows" ]]; then binary+=".exe"; fi
+            cp "$binary" dist/
+          fi
+          archive="trussium-mcp-sandbox-${BUILD_LABEL}-${{ matrix.asset }}"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            (cd dist && 7z a "${archive}.zip" trussium-mcp-sandbox-rs.exe)
+            archive_file="${archive}.zip"
+          else
+            tar -C dist -czf "dist/${archive}.tar.gz" trussium-mcp-sandbox-rs
+            archive_file="${archive}.tar.gz"
+          fi
+          cd dist
+          python - "$archive_file" "${archive}.sha256" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          archive, checksum = map(Path, sys.argv[1:])
+          checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
+          PY
+      - name: Verify archive layout and checksum
+        env:
+          BUILD_LABEL: ${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}
+          ASSET: ${{ matrix.asset }}
+          IS_WINDOWS: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          python - "${BUILD_LABEL}" "${ASSET}" "${IS_WINDOWS}" <<'PY'
+          import hashlib
+          import sys
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          label, asset, is_windows = sys.argv[1:]
+          stem = f"trussium-mcp-sandbox-{label}-{asset}"
+          archive = Path("dist") / f"{stem}.{'zip' if is_windows == 'true' else 'tar.gz'}"
+          checksum = Path("dist") / f"{stem}.sha256"
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          assert actual == checksum.read_text().strip(), "archive SHA-256 mismatch"
+          expected = ["trussium-mcp-sandbox-rs.exe" if is_windows == "true" else "trussium-mcp-sandbox-rs"]
+          if is_windows == "true":
+              with zipfile.ZipFile(archive) as package:
+                  entries = [entry.filename for entry in package.infolist() if not entry.is_dir()]
+          else:
+              with tarfile.open(archive, "r:gz") as package:
+                  entries = package.getnames()
+          assert entries == expected, f"unexpected archive entries: {entries}"
+          print(f"Verified {archive.name}: SHA-256 and executable path")
+          PY
+      - name: Attest binary release archive
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-release-${{ matrix.asset }}
+          path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
+          if-no-files-found: error
+
+  publish-rust-assets:
+    needs: [release, rust-binary]
+    if: needs.release.outputs.tag != '' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-release-*
+          path: dist
+          merge-multiple: true
+      - name: Create aggregate checksums
+        run: |
+          cd dist
+          sha256sum trussium-mcp-sandbox-*.tar.gz trussium-mcp-sandbox-*.zip > SHA256SUMS
+      - name: Publish provenance bundle sidecars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for archive in dist/trussium-mcp-sandbox-*.tar.gz dist/trussium-mcp-sandbox-*.zip; do
+            bundle_dir="$(mktemp -d)"
+            (
+              cd "$bundle_dir"
+              gh attestation download "$GITHUB_WORKSPACE/$archive" \
+                --repo trussiumhq/trussium-mcp-sandbox \
+                --predicate-type https://slsa.dev/provenance/v1
+            )
+            bundles=("$bundle_dir"/*.jsonl)
+            if [[ ${#bundles[@]} -eq 0 ]]; then
+              echo "No provenance bundle was downloaded for $archive" >&2
+              exit 1
+            fi
+            cat "${bundles[@]}" > "${archive}.sigstore.jsonl"
+            test -s "${archive}.sigstore.jsonl"
+            rm -rf "$bundle_dir"
+          done
+      - name: Publish Rust release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release.outputs.tag }}" dist/* --repo trussiumhq/trussium-mcp-sandbox --clobber

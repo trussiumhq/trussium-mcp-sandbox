@@ -44,6 +44,7 @@ mod desktop;
 mod discovery;
 mod pairing;
 mod review;
+mod self_update;
 mod updater;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
@@ -132,6 +133,13 @@ async fn load_tls_config(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if self_update::run_helper_requested() {
+        self_update::run_helper().await?;
+        return Ok(());
+    }
+    if let Some(helper) = env::var_os("TRUSSIUM_UPDATE_HELPER_CLEANUP") {
+        self_update::cleanup_helper_after_exit(PathBuf::from(helper));
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     if args.as_slice() == ["pair-code"] {
         let code = pairing::issue_local_code(&pairing::default_state_path())?;
@@ -372,7 +380,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let handle = axum_server::Handle::new();
         let shutdown_handle = handle.clone();
         tokio::spawn(async move {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = self_update::restart_signal().notified() => {},
+            }
             shutdown_handle.graceful_shutdown(Some(Duration::from_secs(10)));
         });
         axum_server::bind_rustls(addr, tls_config)
@@ -383,7 +394,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let listener = tokio::net::TcpListener::bind(format!("{host}:{port}")).await?;
         axum::serve(listener, app)
             .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {},
+                    _ = self_update::restart_signal().notified() => {},
+                }
             })
             .await
     };
@@ -1259,6 +1273,14 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
     if state.desktop_enabled {
         known.extend(DESKTOP_TOOL_NAMES.iter().copied());
     }
+    if self_update::available(state.fleet_mode, state.approval_secret.is_some())
+        && state
+            .allowed_tools
+            .as_ref()
+            .is_none_or(|allowed| allowed.contains("update_sandbox"))
+    {
+        known.push("update_sandbox");
+    }
     if !known.contains(&name) {
         return rpc_error(id, -32602, &format!("unknown tool: {name}"), StatusCode::OK);
     }
@@ -1310,6 +1332,9 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
         "edit_file" => edit_file(&state.workspace, &args),
         "search_files" => search_files(&state.workspace, &args),
         "run_command" => run_command(&state.root_path, &args).await,
+        "update_sandbox" => {
+            self_update::stage_and_schedule(args["version"].as_str().unwrap()).await
+        }
         #[cfg(feature = "desktop")]
         "app_list_windows" => state.desktop.list_windows().await,
         #[cfg(feature = "desktop")]
@@ -1443,45 +1468,46 @@ async fn call_tool(state: &AppState, headers: &HeaderMap, id: Value, params: Val
 }
 
 fn requires_approval(name: &str) -> bool {
-    matches!(name, "write_file" | "edit_file" | "run_command")
-        || {
-            #[cfg(feature = "browser")]
-            {
-                matches!(
-                    name,
-                    "browser_navigate"
-                        | "browser_click"
-                        | "browser_click_at"
-                        | "browser_type"
-                        | "browser_type_text"
-                        | "browser_press_key"
-                        | "browser_scroll"
-                        | "browser_back"
-                        | "browser_forward"
-                )
-            }
-            #[cfg(not(feature = "browser"))]
-            {
-                false
-            }
+    matches!(
+        name,
+        "write_file" | "edit_file" | "run_command" | "update_sandbox"
+    ) || {
+        #[cfg(feature = "browser")]
+        {
+            matches!(
+                name,
+                "browser_navigate"
+                    | "browser_click"
+                    | "browser_click_at"
+                    | "browser_type"
+                    | "browser_type_text"
+                    | "browser_press_key"
+                    | "browser_scroll"
+                    | "browser_back"
+                    | "browser_forward"
+            )
         }
-        || {
-            #[cfg(feature = "desktop")]
-            {
-                matches!(
-                    name,
-                    "desktop_click"
-                        | "desktop_type"
-                        | "desktop_hotkey"
-                        | "desktop_scroll"
-                        | "app_focus"
-                )
-            }
-            #[cfg(not(feature = "desktop"))]
-            {
-                false
-            }
+        #[cfg(not(feature = "browser"))]
+        {
+            false
         }
+    } || {
+        #[cfg(feature = "desktop")]
+        {
+            matches!(
+                name,
+                "desktop_click"
+                    | "desktop_type"
+                    | "desktop_hotkey"
+                    | "desktop_scroll"
+                    | "app_focus"
+            )
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            false
+        }
+    }
 }
 
 fn tool_specs(state: &AppState) -> Vec<Value> {
@@ -1494,6 +1520,9 @@ fn tool_specs(state: &AppState) -> Vec<Value> {
         json!({"name":"search_files","description":"Search for a string across workspace files.","inputSchema":{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":500},"path":{"type":"string","minLength":1,"maxLength":512,"default":"."}},"required":["query"],"additionalProperties":false}}),
         json!({"name":"run_command","description":"Execute a shell command inside the workspace root.","inputSchema":{"type":"object","properties":{"command":{"type":"string","minLength":1,"maxLength":4000},"timeout_seconds":{"type":"integer","minimum":1,"maximum":120,"default":30}},"required":["command"],"additionalProperties":false}}),
     ];
+    if self_update::available(state.fleet_mode, state.approval_secret.is_some()) {
+        all.push(json!({"name":"update_sandbox","description":"Download and verify the latest or a tagged Trussium GitHub release, stage it beside this node, then restart this same node with rollback if health validation fails. The node briefly disconnects during restart.","inputSchema":{"type":"object","properties":{"version":{"type":"string","pattern":"^(latest|v[0-9A-Za-z._-]{1,63})$"}},"required":["version"],"additionalProperties":false}}));
+    }
     #[cfg(feature = "browser")]
     if state.browser_available {
         all.extend([
@@ -1938,6 +1967,7 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "edit_file" => &["path", "target", "replacement"],
         "search_files" => &["query", "path"],
         "run_command" => &["command", "timeout_seconds"],
+        "update_sandbox" => &["version"],
         #[cfg(feature = "browser")]
         "browser_navigate" => &["url"],
         #[cfg(feature = "browser")]
@@ -2015,6 +2045,14 @@ fn validate_args(name: &str, args: &Value) -> Result<(), String> {
         "run_command" => {
             required_string(args, "command", 4000)?;
             let _ = uint_arg(args, "timeout_seconds", 30, 1, 120)?;
+        }
+        "update_sandbox" => {
+            let version = required_string(args, "version", 64)?;
+            if version != "latest" && !version.starts_with('v') {
+                return Err(
+                    "invalid arguments: version must be latest or a v-prefixed release tag".into(),
+                );
+            }
         }
         #[cfg(feature = "browser")]
         "browser_navigate" => {

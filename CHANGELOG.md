@@ -2,6 +2,115 @@
 
 <!-- version list -->
 
+## v0.18.1 (2026-12-23)
+
+### Bug Fixes
+
+- Specify repository for release uploads
+  ([#81](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/81),
+  [`a617e12`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a617e129718a0e9df0ddbc7ead2d85f8937d168d))
+
+
+## v0.18.0 (2026-12-23)
+
+### Features
+
+- Add approval-gated sandbox self-update
+  ([#79](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/79),
+  [`1f27933`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1f27933777c9414eb7f9cc8977071659f9c79136))
+
+
+## v0.17.0 (2026-12-23)
+
+### Bug Fixes
+
+- Bind binaries to semantic release tag
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+- Flatten Windows release archive
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+- Generate Windows checksums consistently
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Continuous Integration
+
+- Use stable macOS runner for desktop checks
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Features
+
+- Publish attested Rust Sandbox release binaries
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Testing
+
+- Verify Rust release archive contents
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+
+## v0.16.0 (2026-12-22)
+
+### Continuous Integration
+
+- Use stable Intel macOS runner ([#72](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/72),
+  [`3a93120`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a93120fee939f685393b0602b361443006a6b73))
+
+### Documentation
+
+- Clarify live mDNS validation limits
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify mDNS registration status
+  ([#74](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/74),
+  [`742a1cf`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/742a1cfc1a1bc38af685f9799d5812e1273a85b5))
+
+- Clarify Rust macOS permissions ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify Rust Sandbox firewall guidance
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+- Clarify Windows mDNS resolution limits
+  ([#68](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/68),
+  [`1577c2c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1577c2c553759544f54b04d3cdafb9cea814c6ed))
+
+### Features
+
+- Validate native desktop control across platforms
+  ([#76](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/76),
+  [`308a600`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/308a60041aaca27fa10204f5d0f3b407dabb52c6))
+
+
+## v0.15.4 (2026-12-22)
+
+### Bug Fixes
+
+- **rust**: Align discovery host identity
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Align mDNS and authenticated hostnames
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Ignore loopback discovery overrides
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+- **rust**: Satisfy clippy hostname fallback
+  ([#65](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/65),
+  [`ccd417a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ccd417aea98d63ae38f5036123358928894ea462))
+
+
 ## v0.15.3 (2026-12-21)
 
 ### Bug Fixes
