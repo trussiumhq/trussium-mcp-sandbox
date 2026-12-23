@@ -1,6 +1,7 @@
 # ADR 0001: Incremental Rust service with Python parity gate
 
-- **Status:** Accepted
+- **Status:** Superseded by the Rust-first release decision recorded in
+  `docs/RUST_MIGRATION.md`; retained as the historical migration decision.
 - **Date:** 2026-12-17
 
 ## Context
@@ -15,9 +16,10 @@ and workloads.
 ## Decision
 
 Develop Rust in the same repository as an incremental implementation. Keep the
-Python service as the default for local use, containers, Kubernetes, and
-releases until the Rust service passes the Harness contract and feature parity
-gate. The Rust service must advertise only implemented tools and capabilities.
+Python service as a migration reference until the Rust service passes the
+Harness contract and feature parity gate. The Rust service must advertise only
+implemented tools and capabilities. The current release path is Rust-first;
+new Sandbox behavior is implemented in Rust.
 
 The Rust core uses Tokio and Axum for async HTTP, Serde for JSON, `subtle` for
 constant-time bearer comparison, and capability-relative filesystem access for
@@ -29,15 +31,16 @@ The optional Rust `browser` feature now uses `chromiumoxide` over the Chrome
 DevTools Protocol and requires a separately installed Chrome/Chromium binary.
 It implements the current browser MCP tools and an authenticated screenshot
 WebSocket, but the stream uses bounded PNG polling rather than Playwright's
-screencast protocol. This is partial browser support, not feature parity; the
-Python Playwright implementation remains the supported default.
+screencast protocol. This is partial browser support, not full Playwright
+parity. Rust browser and desktop capabilities remain optional and must be
+validated on their target OS versions before compatibility is claimed.
 
 ## Consequences
 
-- Python and Rust CI run side by side during migration.
-- Full browser parity and native desktop support remain explicit work; Python
-  continues to serve the supported default path. Rust's optional browser
-  feature is separately built and tested with Chromium in Linux CI. Rust also
+- Python and Rust checks may run side by side during migration.
+- Full browser parity and native desktop support remain explicit work. Rust's
+  optional browser feature is separately built and tested with Chromium in
+  Linux CI. Rust also
   has opt-in mDNS/DNS-SD advertising in its server lifecycle; multi-OS/network
   interoperability and failure behavior still need validation. Manual endpoint
   entry remains the fallback when multicast is blocked.

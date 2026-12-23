@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo="$(cd "$(dirname "$0")/.." && pwd -P)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/release" "$tmp/fakebin"
+cp "$repo/scripts/install-worker.sh" "$tmp/release/"
+cp "$repo/scripts/manage-worker.sh" "$tmp/release/"
+cp "$repo/scripts/run-update-job.sh" "$tmp/release/"
+printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' > "$tmp/release/update-public-key.txt"
+cat > "$tmp/release/trussium-mcp-sandbox-rs" <<'SANDBOX'
+#!/bin/sh
+case "${1:-}" in
+  pair-code) printf 'ABCD-EFGH-JKMP-NPQR\n' ;;
+  verify-update) printf 'Verified signed update 1.2.3 for test-target\n' ;;
+  apply-update)
+    target="$2"
+    backup="$(dirname "$target")/.$(basename "$target").backup"
+    cp "$target" "$backup"
+    cp "$4" "$target"
+    ;;
+  rollback-update)
+    target="$2"
+    backup="$(dirname "$target")/.$(basename "$target").backup"
+    mv "$backup" "$target"
+    ;;
+  finalize-update)
+    target="$2"
+    backup="$(dirname "$target")/.$(basename "$target").backup"
+    rm -f "$backup"
+    ;;
+esac
+exit 0
+SANDBOX
+chmod +x "$tmp/release/trussium-mcp-sandbox-rs"
+printf '#!/bin/sh\nprintf "%%s" "$TEST_PLATFORM"\n' > "$tmp/fakebin/uname"
+printf '#!/bin/sh\nprintf "worker-test"\n' > "$tmp/fakebin/hostname"
+cat > "$tmp/fakebin/launchctl" <<'LAUNCHCTL'
+#!/bin/sh
+if [[ "$1" == list ]]; then printf '123 0 com.trussium.mcp-sandbox\n'; fi
+exit 0
+LAUNCHCTL
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/systemctl"
+cat > "$tmp/fakebin/curl" <<'CURL'
+#!/bin/sh
+if [[ "${TEST_HEALTH_FAILURE:-}" == 1 ]]; then exit 22; fi
+node_id="${SANDBOX_NODE_ID:-unknown}"
+version=1.2.3
+if [[ "${TEST_HEALTH_MISMATCH:-}" == 1 ]]; then node_id=other-node; version=1.2.2; fi
+printf '{"node_id":"%s","version":"%s"}\\n' "$node_id" "$version"
+exit 0
+CURL
+printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/sleep"
+chmod +x "$tmp/fakebin"/*
+
+for platform in Darwin Linux; do
+  home="$tmp/home-$platform"
+  mkdir -p "$home/workspace"
+  printf '%s\n%s\n\n\n' "$home/workspace" "worker-$platform" | \
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" \
+      bash "$tmp/release/install-worker.sh" >/dev/null
+
+  env_file="$home/.config/trussium-mcp-sandbox/node.env"
+  test -f "$env_file"
+  test -x "$home/.local/share/trussium-mcp-sandbox/run-update-job.sh"
+  test -x "$home/.local/share/trussium-mcp-sandbox/manage-worker.sh"
+  test "$(stat -f %Lp "$env_file" 2>/dev/null || stat -c %a "$env_file")" = 600
+  grep -Eq '^SANDBOX_NODE_ID=worker-' "$env_file"
+  grep -Eq '^SANDBOX_NODE_TOKEN=[0-9a-f]{64}$' "$env_file"
+  grep -Eq '^SANDBOX_FLEET_APPROVAL_SECRET=[0-9a-f]{64}$' "$env_file"
+  grep -Eq '^SANDBOX_ALLOWED_TOOLS=get_workspace_info,read_file,search_files$' "$env_file"
+  grep -Eq '^TRUSSIUM_UPDATE_PUBLIC_KEY=A{43}$' "$env_file"
+  node_token="$(sed -n 's/^SANDBOX_NODE_TOKEN=//p' "$env_file")"
+  printf '{"signed":"manifest fixture"}\n' > "$tmp/update-manifest.json"
+  # The installed binary must remain executable after an update: the manager
+  # invokes it again to verify each later manifest. Use a valid fake worker
+  # executable as the artifact and append a marker for the replacement check.
+  cp "$tmp/release/trussium-mcp-sandbox-rs" "$tmp/update-worker.bin"
+  printf '\n# new signed worker fixture\n' >> "$tmp/update-worker.bin"
+  chmod +x "$tmp/update-worker.bin"
+  update_dir="$home/.local/share/trussium-mcp-sandbox/remote-update"
+  mkdir -p "$update_dir"
+  cp "$tmp/update-manifest.json" "$update_dir/manifest.json"
+  cp "$tmp/update-worker.bin" "$update_dir/artifact.bin"
+  printf 'queued\n' > "$update_dir/state"
+  env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$home/.local/share/trussium-mcp-sandbox/run-update-job.sh" >/dev/null
+  test "$(cat "$update_dir/state")" = succeeded
+  if [[ "$platform" == Darwin ]]; then
+    test -f "$home/Library/LaunchAgents/com.trussium.mcp-sandbox.plist"
+    test -f "$home/Library/LaunchAgents/com.trussium.mcp-sandbox.updater.plist"
+    test -x "$home/.local/share/trussium-mcp-sandbox/start.sh"
+    status_output="$(env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" status)"
+    [[ "$status_output" != *"$node_token"* ]]
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" start >/dev/null
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" stop >/dev/null
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" restart >/dev/null
+    pair_output="$(env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" pair-code)"
+    [[ "$pair_output" == "ABCD-EFGH-JKMP-NPQR" && "$pair_output" != *"$node_token"* ]]
+    grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_FAILURE=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+      echo "Expected failed health check to reject the update." >&2
+      exit 1
+    fi
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_MISMATCH=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+      echo "Expected wrong node identity/version to reject the update." >&2
+      exit 1
+    fi
+    # The failed second update must restore the last healthy (first updated)
+    # binary, since the successful first update finalized its older backup.
+    grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+  else
+    test -f "$home/.config/systemd/user/trussium-mcp-sandbox.service"
+    test -f "$home/.config/systemd/user/trussium-mcp-sandbox-update.service"
+    status_output="$(env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" status)"
+    [[ "$status_output" != *"$node_token"* ]]
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" start >/dev/null
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" stop >/dev/null
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" restart >/dev/null
+    pair_output="$(env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" pair-code)"
+    [[ "$pair_output" == "ABCD-EFGH-JKMP-NPQR" && "$pair_output" != *"$node_token"* ]]
+    grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_FAILURE=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+      echo "Expected failed health check to reject the update." >&2
+      exit 1
+    fi
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_MISMATCH=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+      echo "Expected wrong node identity/version to reject the update." >&2
+      exit 1
+    fi
+    # The failed second update must restore the last healthy (first updated)
+    # binary, since the successful first update finalized its older backup.
+    grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+  fi
+  env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall >/dev/null
+  test -f "$env_file" # uninstall preserves credentials unless purge is explicit
+  printf '%s\n%s\n\n\n' "$home/workspace" "worker-$platform" | \
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" \
+      bash "$tmp/release/install-worker.sh" >/dev/null
+  env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall --purge >/dev/null
+  test ! -f "$env_file"
+done
+echo "Installer and service lifecycle smoke passed for LaunchAgent and systemd user service."

@@ -42,18 +42,188 @@ node is not selected for a run until the user chooses it separately. Use **Add a
 computer** to enter a private MCP endpoint manually when discovery is disabled
 or unavailable.
 
-In the broader Trussium platform, local mDNS is one edge discovery source for
-the Harness fleet view. It only finds nodes on the same multicast-enabled link;
-it is not a cloud registry, relay, or cross-network connection. A future remote
-fleet transport can feed the same explicit registration and trust flow, while
-LAN discovery remains usable without internet access or a Trussium Cloud
-account.
+In the broader Trussium platform, local mDNS is the workstation discovery
+source for the Harness fleet view. It only finds nodes on the same
+multicast-enabled link; it is not a cloud registry, relay, or cross-network
+connection. Kubernetes workers use their Service DNS name instead of mDNS.
+Both paths still require explicit registration and authenticated trust.
+
+## Kubernetes worker
+
+Run one Rust Sandbox worker behind a ClusterIP Service and register its stable
+Service DNS name with the Harness. Do not enable mDNS in Kubernetes: pod IPs are
+ephemeral, multicast is commonly unavailable across pod networks, and the
+Service provides a stable in-cluster name. For the supplied manifest, the
+endpoint is:
+
+```text
+https://trussium-mcp-sandbox.trussium-system.svc:8080/v1/mcp
+```
+
+The manifest is worker-only. It does not install the Harness. Create distinct
+per-deployment bearer and fleet approval secrets, and create a TLS Secret whose
+certificate SAN includes `trussium-mcp-sandbox.trussium-system.svc`:
+
+```bash
+kubectl -n trussium-system create secret generic trussium-mcp-sandbox \
+  --from-literal=token="$(openssl rand -hex 32)" \
+  --from-literal=approval-secret="$(openssl rand -hex 32)"
+
+kubectl -n trussium-system create secret tls trussium-mcp-sandbox-tls \
+  --cert=server.crt --key=server.key
+```
+
+Install the issuing CA in the Harness trust configuration before connecting.
+Do not use a certificate that is merely self-signed and untrusted by the
+Harness, and do not switch to plain HTTP to bypass certificate validation. The
+Harness must connect from a network that can resolve and reach the ClusterIP
+Service; a ClusterIP is not reachable from an ordinary laptop outside the
+cluster. For an external Harness, use an authenticated HTTPS ingress or
+load-balancer endpoint with a matching certificate SAN and restrict its
+network access. Do not publish the worker directly to the public internet.
+
+The supplied NetworkPolicy restricts ingress to Harness-labeled pods in the
+same namespace (or the explicitly allowed Harness label). If your Harness uses
+different labels or a different namespace, adjust the policy narrowly and
+validate it with your cluster's CNI. Kubernetes Service DNS provides routing,
+not identity or authorization: bearer authentication, per-node approval
+secrets, tool allowlists, workspace scope, and user-selected run targets still
+apply. The Operator's auto-registration path is tracked in
+[Operator issue #294](https://github.com/trussiumhq/trussium-operator/issues/294);
+until its TLS and CI work is merged and validated, keep the secure direct
+Harness-to-Service flow described here as the reference path.
 
 To run the Rust port from the repository root, keep the same node environment
 variables and start it with `cargo run --release --manifest-path rust/Cargo.toml`.
 The variables must be exported in the same shell that starts the process; a
 successful build does not configure the running server. If startup says
 `SANDBOX_NODE_ID is not configured`, set the ID and token before running it.
+For a release archive, the included setup script can install and start a
+per-user background process without manually exporting every variable:
+
+```bash
+./install-worker.sh
+```
+
+On Windows, run `install-worker.ps1` from PowerShell. It registers a task at
+user logon. The macOS `.pkg` creates and starts a per-user LaunchAgent during
+installation when a user is logged in. Setup generates unique node and
+approval credentials, saves them in a user-only configuration file, and
+defaults to the user’s home workspace. Credentials still need to be entered
+into **Harness → Settings → Fleet** only when using the manual credential
+fallback. The preferred enrollment path is a one-time code: configure a
+certificate trusted by the Harness, restart the Sandbox with HTTPS enabled,
+run `manage-worker.sh pair-code` (or `manage-worker.ps1 pair-code`), and enter
+the short-lived code in Fleet. The pairing code expires after five minutes and
+can be claimed once. The Harness receives credentials only over verified TLS;
+the local CLI never prints permanent credentials. Do not send the protected
+node configuration file over chat or commit it. Installers default to HTTP
+until a trusted certificate is configured; HTTP pairing fails closed. Until
+then, use only a trusted private LAN. Firewall rules must allow the service's
+TCP listener and local-link mDNS UDP 5353.
+
+For archive-based Linux and macOS installs, use `manage-worker.sh` to inspect
+or control the user service without printing credentials:
+
+```bash
+./manage-worker.sh status
+./manage-worker.sh restart
+./manage-worker.sh stop
+./manage-worker.sh start
+./manage-worker.sh uninstall
+```
+
+`uninstall` stops and removes the service and per-user binary, while retaining
+the protected credential file. Add `--purge` to remove that file too. For a
+macOS `.pkg` install, the LaunchAgent and generated credentials are managed for
+the logged-in user. Use `trussium-mcp-sandbox-manage status|start|stop|restart|uninstall`
+for that package install; it removes the per-user LaunchAgent but leaves the
+root-owned binary at `/usr/local/bin`. On Windows, run the equivalent commands
+with `manage-worker.ps1`; use `-Purge` with `uninstall` to delete saved
+credentials.
+These scripts manage the current user’s service only.
+
+Browser control is an optional Rust build feature and requires Chrome or
+Chromium installed on the node. Start a browser-enabled node with:
+
+```bash
+SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,browser_navigate,browser_click,browser_type,browser_type_text,browser_press_key,browser_screenshot" \
+SANDBOX_CHROME_PATH="/path/to/chrome" \
+  cargo run --release --manifest-path rust/Cargo.toml --features browser
+```
+
+Browser tools are not added to the default fleet allowlist. Include only the
+browser actions this node should be able to perform in
+`SANDBOX_ALLOWED_TOOLS`, as in the example above. Restart the Sandbox after
+changing its build or environment; the Harness learns capabilities and
+effective permissions from the running node after it reconnects.
+
+### macOS version range
+
+The macOS compatibility target is the full range from macOS 11.0 through every
+later supported macOS release, including macOS 11, 12, 13, 14, 15, and newer
+versions. This covers Intel (`x86_64`) and Apple Silicon (`arm64`) on releases
+that support each architecture. CI builds
+on macOS 15 Intel and Apple Silicon runners, sets
+`MACOSX_DEPLOYMENT_TARGET=11.0`, and checks the produced binary's minimum OS
+metadata. The release workflow also installs each architecture's `.pkg` on its
+macOS 15 runner and checks that the per-user LaunchAgent starts and passes the
+local health endpoint. This workflow change still needs a successful GitHub
+Actions run before it counts as validation evidence. The core release binary
+has also passed a local Harness MCP smoke on macOS 15.8.1 Intel. CI does not
+run on macOS 11. The packaged service installer and runtime behavior still need
+an actual macOS 11.7.4 test before compatibility across the full macOS 11+
+range is confirmed. macOS 11.7.4 and 15 are validation checkpoints; passing
+those alone does not demonstrate behavior on every intervening or later
+release. Optional browser and desktop features need validation on
+each target OS as well.
+
+### Signed worker updates
+
+Published release workflows create an Ed25519-signed JSON manifest for each
+platform executable and include the matching raw public verification key in
+the release archive and installers. The manifest authenticates executable
+bytes, target, version, size, and SHA-256. Release maintainers must configure
+the GitHub Actions secret `TRUSSIUM_UPDATE_SIGNING_KEY_PEM` with an Ed25519
+private key before publishing. The private key is never included in source or
+release assets; installers store only the derived public key in the protected
+worker environment file.
+
+Updates can be applied locally with the platform manager's `update MANIFEST
+ARTIFACT` command, or requested for a selected registered worker in the Harness
+using **Install latest signed update** (CLI: `trussium fleet update NODE_ID
+--confirm`). The Harness relay requires verified HTTPS, a saved worker
+approval secret, a worker that reports remote activation available, and
+explicit confirmation. It fetches only the platform's manifest and executable
+from the latest GitHub release, checks the release metadata, and sends the
+artifact to the worker. The worker independently verifies the signed manifest,
+target, version, digest, and size before staging it; update requests and
+artifact bytes are protected by per-operation HMAC approval.
+
+Activation runs through the installed per-user updater service/task. The
+worker manager restarts the process and checks an authenticated response for
+the expected node ID and version. If the health/version check fails, it
+restores the previous executable. The worker briefly disconnects during this
+single-node restart; this is not zero-downtime. `GET /v1/updates/status`
+reports the selected worker's version, target, policy, progress/state, and
+whether its updater helper is available. A missing helper or unavailable
+platform asset fails closed; the Harness does not route the update to another
+node. The feature is implemented in both repositories, but end-to-end package
+activation and rollback still require successful release-workflow and
+installed-worker validation before being described as verified.
+
+Authenticated `GET /v1/updates/status` reports the worker's version, target,
+manual policy, current state/progress, and whether remote activation is
+available. It is a read-only capability/status endpoint; update creation,
+artifact upload, and activation use separate authenticated routes. Packaged
+installs include the supervised updater helper; source deployments need the
+matching service/task installed before remote activation is available.
+
+On macOS `.pkg` installs, the LaunchAgent runs a per-user copy under
+`~/.local/share/trussium-mcp-sandbox`, so the logged-in user can apply a
+verified update without replacing the root-owned `/usr/local/bin` installer
+copy. Reinstalling a newer `.pkg` refreshes the per-user copy as well.
+
 For Rust desktop control, build with `--features desktop` and set
 `SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
 Generate a different approval secret for every node; the example creates 48
@@ -266,14 +436,23 @@ allowlist entries:
 
 ```bash
 export SANDBOX_ENABLE_DESKTOP=true
-export SANDBOX_ALLOWED_TOOLS="read_file,search_files,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll"
+export SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll,app_list_windows,app_focus"
 cargo run --release --manifest-path rust/Cargo.toml --features desktop
 ```
+
+For native application control, the Harness can ask the Sandbox to list visible
+windows and focus or launch an application by its display name (for example,
+`TextEdit` or `Calculator`). You do not need to provide an executable path for
+each application. After it is focused, desktop screenshot, click, type, hotkey,
+and scroll tools operate on that node's active desktop session. This is
+separate from browser automation, which controls the Sandbox's browser session
+rather than the worker's existing desktop browser window.
 
 The host must also have a usable desktop session. On macOS, grant Screen
 Recording and Accessibility permissions to the process running the Sandbox. On
 Linux, configure a supported X11, Wayland, or Xvfb backend and its display
-environment. Browser automation is separate from desktop control.
+environment. Grant only the node tools needed for the task; desktop input
+tools can interact with any application in that desktop session.
 
 The Harness sends each run's actions only to its selected node; an offline or
 unauthorized node fails closed rather than redirecting actions elsewhere. Node

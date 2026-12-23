@@ -145,8 +145,10 @@ fixture plus loopback resolver shim. The latest GitHub-hosted Rust CI run
 observed the two live mDNS advertisements but used that test-only loopback
 shim for endpoint requests. This validates advertisement and Harness routing,
 not native `.local` resolution or discovery between physical devices. Set
-`TRUSSIUM_REQUIRE_LIVE_MDNS=1` to require live mDNS and native hostname
-resolution on a multicast-capable network.
+`TRUSSIUM_REQUIRE_LIVE_MDNS=1` to require live advertisements. This mode can
+still use the test resolver shim for endpoint requests; set
+`TRUSSIUM_REQUIRE_NATIVE_MDNS=1` as well to require native `.local` resolution
+on a multicast-capable network and disable that shim.
 
 `harness_fail_closed_smoke.py` rotates one node's bearer token, verifies the
 old token is rejected and registration reports `authentication_failed`, then

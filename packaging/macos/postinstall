@@ -1,0 +1,111 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+binary=/usr/local/bin/trussium-mcp-sandbox-rs
+[[ -x "$binary" ]] || exit 1
+console_user="$(/usr/bin/stat -f '%Su' /dev/console)"
+[[ -n "$console_user" && "$console_user" != root ]] || exit 0
+user_id="$(/usr/bin/id -u "$console_user")"
+user_home="$(/usr/bin/dscl . -read "/Users/$console_user" NFSHomeDirectory | /usr/bin/awk '{print $2}')"
+[[ -d "$user_home" ]] || exit 1
+if [[ ! "$user_home" =~ ^/[A-Za-z0-9._/[:space:]-]+$ || "$user_home" == *$'\n'* ]]; then
+  echo "Refusing to configure a home path that cannot be quoted safely for the worker service." >&2
+  exit 1
+fi
+
+support="$user_home/Library/Application Support/Trussium/McpSandbox"
+agents="$user_home/Library/LaunchAgents"
+local_root="$user_home/.local/share/trussium-mcp-sandbox"
+local_binary="$local_root/trussium-mcp-sandbox-rs"
+local_manager="$local_root/manage-worker.sh"
+local_update_job="$local_root/run-update-job.sh"
+# All writes below the user's home are performed as that user, never as root.
+# This prevents a pre-existing user-controlled symlink from redirecting the
+# privileged installer into another user's or a system-owned file.
+/usr/bin/sudo -u "$console_user" /bin/mkdir -p "$support" "$agents" "$local_root"
+/usr/bin/sudo -u "$console_user" /bin/chmod 700 "$support" "$local_root"
+# The LaunchAgent runs as the logged-in user, so keep its update target in the
+# same user-owned location managed by manage-worker.sh. The package's
+# /usr/local/bin copy remains the installer source and is not self-updatable.
+/usr/bin/sudo -u "$console_user" /usr/bin/install -m 755 "$binary" "$local_binary"
+/usr/bin/sudo -u "$console_user" /usr/bin/install -m 700 \
+  /usr/local/share/trussium-mcp-sandbox/manage-worker.sh "$local_manager"
+/usr/bin/sudo -u "$console_user" /usr/bin/install -m 700 \
+  /usr/local/share/trussium-mcp-sandbox/run-update-job.sh "$local_update_job"
+token="$(/usr/bin/openssl rand -hex 32)"
+approval="$(/usr/bin/openssl rand -hex 32)"
+node_id="$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || /usr/bin/hostname -s)"
+node_id="$(printf '%s' "$node_id" | /usr/bin/tr ' ' '-')"
+if [[ ! "$node_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+  echo "Refusing to configure an invalid Sandbox node ID." >&2
+  exit 1
+fi
+
+{
+cat <<EOF
+SANDBOX_NODE_ID=$node_id
+SANDBOX_NODE_TOKEN=$token
+SANDBOX_FLEET_APPROVAL_SECRET=$approval
+SANDBOX_NODE_POLICY=ask-first
+SANDBOX_ALLOWED_TOOLS=get_workspace_info,read_file,search_files
+SANDBOX_MDNS_ENABLED=true
+SANDBOX_PAIRING_STATE_PATH="$support/pairing-state.json"
+HOST=0.0.0.0
+PORT=8080
+WORKSPACE_ROOT="$user_home"
+EOF
+} | /usr/bin/sudo -u "$console_user" /usr/bin/tee "$support/node.env" >/dev/null
+public_key_file=/usr/local/share/trussium-mcp-sandbox/update-public-key.txt
+if [[ -f "$public_key_file" ]]; then
+  update_key="$(/usr/bin/tr -d '\r\n' < "$public_key_file")"
+  [[ "$update_key" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "Release update public key is malformed." >&2; exit 1; }
+  printf 'TRUSSIUM_UPDATE_PUBLIC_KEY=%s\n' "$update_key" | /usr/bin/sudo -u "$console_user" /usr/bin/tee -a "$support/node.env" >/dev/null
+fi
+/usr/bin/sudo -u "$console_user" /bin/chmod 600 "$support/node.env"
+
+{
+cat <<EOF
+#!/bin/bash
+set -a
+source "$support/node.env"
+set +a
+exec "$local_binary"
+EOF
+} | /usr/bin/sudo -u "$console_user" /usr/bin/tee "$support/start.sh" >/dev/null
+/usr/bin/sudo -u "$console_user" /bin/chmod 700 "$support/start.sh"
+
+plist="$agents/com.trussium.mcp-sandbox.plist"
+{
+cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.trussium.mcp-sandbox</string>
+  <key>ProgramArguments</key><array><string>$support/start.sh</string></array>
+  <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+</dict></plist>
+EOF
+} | /usr/bin/sudo -u "$console_user" /usr/bin/tee "$plist" >/dev/null
+/usr/bin/sudo -u "$console_user" /bin/chmod 600 "$plist"
+/bin/launchctl bootout "gui/$user_id/com.trussium.mcp-sandbox" >/dev/null 2>&1 || true
+/bin/launchctl bootstrap "gui/$user_id" "$plist"
+/bin/launchctl enable "gui/$user_id/com.trussium.mcp-sandbox"
+
+updater_plist="$agents/com.trussium.mcp-sandbox.updater.plist"
+{
+cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.trussium.mcp-sandbox.updater</string>
+  <key>ProgramArguments</key><array><string>$local_update_job</string></array>
+  <key>RunAtLoad</key><false/><key>KeepAlive</key><false/>
+</dict></plist>
+EOF
+} | /usr/bin/sudo -u "$console_user" /usr/bin/tee "$updater_plist" >/dev/null
+/usr/bin/sudo -u "$console_user" /bin/chmod 600 "$updater_plist"
+/bin/launchctl bootout "gui/$user_id/com.trussium.mcp-sandbox.updater" >/dev/null 2>&1 || true
+/bin/launchctl bootstrap "gui/$user_id" "$updater_plist"
+/bin/launchctl enable "gui/$user_id/com.trussium.mcp-sandbox.updater"
+exit 0

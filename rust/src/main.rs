@@ -14,14 +14,15 @@ use std::{
 use ambient_authority::ambient_authority;
 use axum::{
     Json, Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     extract::State,
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use cap_std::fs::{Dir, OpenOptions as CapOpenOptions};
+use futures_util::StreamExt;
 use hmac::{Hmac, Mac};
 use rusqlite::{Connection, TransactionBehavior, params};
 use serde::Deserialize;
@@ -32,6 +33,7 @@ use sysinfo::{DiskRefreshKind, Disks, System};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
+    sync::Mutex as AsyncMutex,
     time::{Duration, interval, timeout},
 };
 
@@ -40,10 +42,14 @@ mod browser;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod discovery;
+mod pairing;
 mod review;
+mod updater;
 
 const MAX_REQUEST_BYTES: usize = 1_048_576;
 const MAX_FILE_BYTES: usize = 1_048_576;
+const MAX_UPDATE_MANIFEST_BYTES: usize = 16_384;
+const MAX_UPDATE_ARTIFACT_BYTES: u64 = 1_073_741_824;
 const MAX_OUTPUT_BYTES: usize = 32_768;
 const MAX_SEARCH_MATCHES: usize = 100;
 const MAX_APPROVAL_TTL: u64 = 60;
@@ -70,10 +76,15 @@ struct AppState {
     platform_auth: bool,
     node_id: String,
     approval_secret: Option<String>,
+    pairing: Option<Arc<pairing::PairingService>>,
+    tls_enabled: bool,
     approval_state_path: PathBuf,
     allowed_tools: Option<BTreeSet<String>>,
     fleet_mode: bool,
     node_info_requests: Arc<AtomicU64>,
+    update_dir: PathBuf,
+    update_public_key: Option<Vec<u8>>,
+    update_lock: Arc<AsyncMutex<()>>,
     #[cfg(feature = "browser")]
     browser: Arc<browser::BrowserSession>,
     #[cfg(feature = "browser")]
@@ -92,6 +103,13 @@ struct McpRequest {
     method: String,
     #[serde(default = "empty_params")]
     params: Value,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CreateUpdateRequest {
+    update_id: String,
+    manifest: String,
 }
 
 fn empty_params() -> Value {
@@ -114,6 +132,68 @@ async fn load_tls_config(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.as_slice() == ["pair-code"] {
+        let code = pairing::issue_local_code(&pairing::default_state_path())?;
+        println!("One-time Sandbox pairing code (expires in 5 minutes): {code}");
+        println!("Enter it only in Harness Settings → Fleet over verified HTTPS.");
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "verify-update") && args.len() == 3 {
+        let envelope = fs::read(&args[1])?;
+        let verified = updater::verify_configured_update_file(
+            &envelope,
+            build_version(),
+            update_target(),
+            Path::new(&args[2]),
+        )?;
+        println!(
+            "Verified signed update {} for {}",
+            verified.manifest().version,
+            update_target()
+        );
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "apply-update") && args.len() == 4 {
+        let target = PathBuf::from(&args[1]);
+        validate_update_target_path(&target)?;
+        let envelope = fs::read(&args[2])?;
+        let artifact = read_update_artifact(Path::new(&args[3]))?;
+        let verified = updater::verify_configured_update(
+            &envelope,
+            build_version(),
+            update_target(),
+            &artifact,
+        )?;
+        let (stage, backup) = update_paths(&target);
+        updater::stage_verified_artifact(&target, &stage, &artifact, &verified)?;
+        updater::activate_staged_update(&target, &stage, &backup)?;
+        println!(
+            "Activated signed update {}. Service restart and health check are required; backup retained at {}",
+            verified.manifest().version,
+            backup.display()
+        );
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "rollback-update") && args.len() == 2 {
+        let target = PathBuf::from(&args[1]);
+        validate_update_target_path(&target)?;
+        let (_, backup) = update_paths(&target);
+        updater::rollback_update(&target, &backup)?;
+        println!("Previous Sandbox binary restored from signed-update backup.");
+        return Ok(());
+    }
+    if args.first().is_some_and(|arg| arg == "finalize-update") && args.len() == 2 {
+        let target = PathBuf::from(&args[1]);
+        validate_update_target_path(&target)?;
+        let (_, backup) = update_paths(&target);
+        updater::finalize_update(&backup)?;
+        println!("Signed-update rollback backup removed after health confirmation.");
+        return Ok(());
+    }
+    if !args.is_empty() {
+        return Err("Usage: trussium-mcp-sandbox-rs [pair-code|verify-update MANIFEST ARTIFACT|apply-update TARGET MANIFEST ARTIFACT|rollback-update TARGET|finalize-update TARGET]".into());
+    }
     let tls_cert = env::var_os("SANDBOX_TLS_CERTFILE")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
@@ -152,6 +232,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let approval_secret = env::var("SANDBOX_FLEET_APPROVAL_SECRET")
         .ok()
         .filter(|s| !s.is_empty());
+    let pairing_service = if tls_config.is_some() {
+        token
+            .clone()
+            .zip(approval_secret.clone())
+            .and_then(|(node_token, approval)| {
+                pairing::PairingService::new(
+                    pairing::default_state_path(),
+                    node_id.clone(),
+                    node_token,
+                    approval,
+                )
+            })
+            .map(Arc::new)
+    } else {
+        None
+    };
     if let (true, Some(secret)) = (fleet_mode, approval_secret.as_deref()) {
         if secret.len() < 32 {
             return Err("fleet approval secret must be at least 32 bytes".into());
@@ -173,17 +269,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(feature = "desktop")]
     let desktop_enabled = desktop_env_enabled();
     let state = AppState {
-        root_path: root,
+        root_path: root.clone(),
         workspace: Arc::new(workspace),
         token,
         review_token,
         platform_auth: env_bool("CLOUD_RUN_IAM_AUTH"),
         node_id,
         approval_secret,
+        pairing: pairing_service,
+        tls_enabled: tls_config.is_some(),
         approval_state_path,
         allowed_tools,
         fleet_mode,
         node_info_requests: Arc::new(AtomicU64::new(0)),
+        update_dir: update_root(),
+        update_public_key: updater::configured_public_key().ok(),
+        update_lock: Arc::new(AsyncMutex::new(())),
         #[cfg(feature = "browser")]
         browser: browser_session,
         #[cfg(feature = "browser")]
@@ -296,16 +397,126 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn build_version() -> &'static str {
+    option_env!("TRUSSIUM_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
+fn update_target() -> &'static str {
+    match (env::consts::OS, env::consts::ARCH) {
+        ("macos", "x86_64") => "macos-x86_64",
+        ("macos", "aarch64") => "macos-arm64",
+        ("linux", "x86_64") => "linux-x86_64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("windows", "x86_64") => "windows-x86_64",
+        ("windows", "aarch64") => "windows-arm64",
+        _ => "unsupported-platform",
+    }
+}
+
+fn read_update_artifact(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    const MAX_LOCAL_UPDATE_BYTES: u64 = 1024 * 1024 * 1024;
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.file_type().is_file()
+        || metadata.len() == 0
+        || metadata.len() > MAX_LOCAL_UPDATE_BYTES
+    {
+        return Err("update artifact must be a non-empty regular file under 1 GiB".into());
+    }
+    Ok(fs::read(path)?)
+}
+
+fn validate_update_target_path(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    let expected = if cfg!(windows) {
+        "trussium-mcp-sandbox-rs.exe"
+    } else {
+        "trussium-mcp-sandbox-rs"
+    };
+    if name != expected {
+        return Err(format!("update target filename must be {expected}").into());
+    }
+    Ok(())
+}
+
+fn update_paths(target: &Path) -> (PathBuf, PathBuf) {
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    (
+        parent.join(format!(".{name}.next")),
+        parent.join(format!(".{name}.backup")),
+    )
+}
+
 fn router(state: AppState) -> Router {
     let router = Router::new()
         .route("/health/live", get(health_live))
         .route("/node/info", get(node_info))
+        .route("/v1/updates/status", get(update_status))
+        .route("/v1/updates", post(update_create))
+        .route(
+            "/v1/updates/{update_id}",
+            get(update_get).delete(update_cancel),
+        )
+        .route(
+            "/v1/updates/{update_id}/artifact",
+            put(update_upload_artifact),
+        )
+        .route("/v1/updates/{update_id}/activate", post(update_activate))
         .route("/metrics", get(metrics))
+        .route("/v1/pair/claim", post(pair_claim))
         .route("/v1/mcp", post(mcp))
         .route("/v1/workspace/review", get(review::workspace_review));
     #[cfg(feature = "browser")]
     let router = router.route("/v1/browser/stream", get(browser_stream));
     router.with_state(state)
+}
+
+async fn pair_claim(
+    State(state): State<AppState>,
+    Json(request): Json<pairing::PairClaimRequest>,
+) -> Response {
+    if !state.tls_enabled {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Pairing requires verified HTTPS on this Sandbox"})),
+        )
+            .into_response();
+    }
+    let Some(service) = state.pairing.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Pairing is not configured on this Sandbox"})),
+        )
+            .into_response();
+    };
+    let mut response = match service.claim(request) {
+        Ok(credentials) => (StatusCode::OK, Json(credentials)).into_response(),
+        Err(pairing::PairClaimError::WrongNode | pairing::PairClaimError::InvalidOrExpired) => (
+            StatusCode::GONE,
+            Json(json!({"detail":"pairing_code_invalid_or_expired"})),
+        )
+            .into_response(),
+        Err(pairing::PairClaimError::Unavailable) => (
+            StatusCode::GONE,
+            Json(json!({"detail":"pairing_code_invalid_or_expired"})),
+        )
+            .into_response(),
+        Err(pairing::PairClaimError::Storage) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"detail":"pairing_state_unavailable"})),
+        )
+            .into_response(),
+    };
+    // Pairing returns permanent node credentials exactly once. Prevent clients
+    // and intermediate proxies from retaining a response in a shared cache.
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store, no-cache, max-age=0"),
+    );
+    response
 }
 
 #[cfg(feature = "browser")]
@@ -352,6 +563,511 @@ async fn health_live() -> Json<Value> {
     Json(json!({"status":"ok"}))
 }
 
+/// Authenticated worker-update capability/status surface. Harness-driven
+/// activation is advertised only when the platform's supervised updater
+/// helper is installed beside the worker binary.
+async fn update_status(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if !authorized(&headers, state.token.as_deref(), state.platform_auth) {
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    }
+    let root = state.update_dir.clone();
+    let status = state_read(&root);
+    let update = if current_update_id(&root).is_empty() {
+        None
+    } else {
+        Some(
+            json!({"id":current_update_id(&root),"state":status,"progress":if root.join("artifact.bin").exists(){100}else{0}}),
+        )
+    };
+    let helper_name = if cfg!(windows) {
+        "run-update-job.ps1"
+    } else {
+        "run-update-job.sh"
+    };
+    let helper_available = root
+        .parent()
+        .is_some_and(|parent| parent.join(helper_name).is_file());
+    Json(json!({
+        "node_id": state.node_id,
+        "version": build_version(),
+        "target": update_target(),
+        "policy": "manual",
+        "state": if status.is_empty() { "idle" } else { status.as_str() },
+        "update": update,
+        "remote_activation": if helper_available { "available" } else { "unavailable" },
+    }))
+    .into_response()
+}
+
+fn update_root() -> PathBuf {
+    if cfg!(windows) {
+        env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .unwrap_or_default()
+            })
+            .join("Trussium/McpSandbox/remote-update")
+    } else {
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default()
+            .join(".local/share/trussium-mcp-sandbox/remote-update")
+    }
+}
+
+fn update_auth(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
+    if !state.tls_enabled {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Worker updates require verified HTTPS"})),
+        )
+            .into_response());
+    }
+    if !authorized(headers, state.token.as_deref(), state.platform_auth) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail":"unauthorized"})),
+        )
+            .into_response());
+    }
+    if state
+        .approval_secret
+        .as_deref()
+        .is_none_or(|s| s.len() < 32)
+    {
+        return Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Worker update approval secret is not configured"})),
+        )
+            .into_response());
+    }
+    Ok(())
+}
+
+fn valid_update_id(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+
+fn update_hmac_ok(
+    state: &AppState,
+    headers: &HeaderMap,
+    id: &str,
+    action: &str,
+    payload_hash: &str,
+) -> bool {
+    let (Some(secret), Some(provided)) = (
+        state.approval_secret.as_deref(),
+        headers
+            .get("x-trussium-update-approval")
+            .and_then(|h| h.to_str().ok()),
+    ) else {
+        return false;
+    };
+    let message = format!(
+        "trussium-update-v1\n{}\n{}\n{}\n{}",
+        state.node_id, id, action, payload_hash
+    );
+    let Ok(mut mac) = HmacSha256::new_from_slice(secret.as_bytes()) else {
+        return false;
+    };
+    mac.update(message.as_bytes());
+    let expected = format!("{:x}", mac.finalize().into_bytes());
+    bool::from(expected.as_bytes().ct_eq(provided.as_bytes()))
+}
+
+fn digest_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| e.to_string())?;
+    file.write_all(bytes)
+        .and_then(|_| file.sync_all())
+        .map_err(|e| e.to_string())
+}
+
+fn state_path(root: &Path) -> PathBuf {
+    root.join("state")
+}
+fn state_read(root: &Path) -> String {
+    fs::read_to_string(state_path(root))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+fn current_update_id(root: &Path) -> String {
+    fs::read_to_string(root.join("update_id"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+fn state_write(root: &Path, state: &str) -> Result<(), String> {
+    let path = state_path(root);
+    let tmp = root.join("state.new");
+    let _ = fs::remove_file(&tmp);
+    write_private(&tmp, state.as_bytes())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+async fn update_create(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    if let Err(r) = update_auth(&state, &headers) {
+        return r;
+    }
+    let _guard = state.update_lock.lock().await;
+    if body.len() > MAX_UPDATE_MANIFEST_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"detail":"Update manifest request too large"})),
+        )
+            .into_response();
+    }
+    let id = match serde_json::from_slice::<CreateUpdateRequest>(&body) {
+        Ok(r) if valid_update_id(&r.update_id) => r.update_id,
+        _ => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"detail":"Invalid update request"})),
+            )
+                .into_response();
+        }
+    };
+    if !update_hmac_ok(&state, &headers, &id, "create", &digest_hex(&body)) {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail":"Invalid update approval"})),
+        )
+            .into_response();
+    }
+    let request: CreateUpdateRequest = serde_json::from_slice(&body).unwrap();
+    let Ok(manifest) = URL_SAFE_NO_PAD.decode(request.manifest.as_bytes()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"detail":"Manifest encoding is invalid"})),
+        )
+            .into_response();
+    };
+    if manifest.is_empty() || manifest.len() > MAX_UPDATE_MANIFEST_BYTES {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({"detail":"Signed manifest is empty or too large"})),
+        )
+            .into_response();
+    }
+    let root = state.update_dir.clone();
+    let current = state_read(&root);
+    if !current.is_empty() && !matches!(current.as_str(), "succeeded" | "failed" | "cancelled") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"detail":"Another worker update is active"})),
+        )
+            .into_response();
+    }
+    if let Err(e) = fs::create_dir_all(&root) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"detail":e.to_string()})),
+        )
+            .into_response();
+    }
+    for name in ["manifest.json", "artifact.bin", "state", "update_id"] {
+        let _ = fs::remove_file(root.join(name));
+    }
+    if let Err(e) = write_private(&root.join("manifest.json"), &manifest)
+        .and_then(|_| write_private(&root.join("update_id"), id.as_bytes()))
+        .and_then(|_| state_write(&root, "created"))
+    {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail":e}))).into_response();
+    }
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"update_id":id,"state":"created"})),
+    )
+        .into_response()
+}
+
+async fn update_upload_artifact(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    if let Err(r) = update_auth(&state, &headers) {
+        return r;
+    }
+    let _guard = state.update_lock.lock().await;
+    if !valid_update_id(&id) {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let root = state.update_dir.clone();
+    if current_update_id(&root) != id || state_read(&root) != "created" {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"detail":"Update is not awaiting an artifact"})),
+        )
+            .into_response();
+    }
+    let path = root.join("artifact.bin");
+    let mut file = match fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(f) => f,
+        Err(_) => return StatusCode::CONFLICT.into_response(),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut stream = body.into_data_stream();
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else {
+            let _ = fs::remove_file(&path);
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        size = size.saturating_add(chunk.len() as u64);
+        if size > MAX_UPDATE_ARTIFACT_BYTES {
+            let _ = fs::remove_file(&path);
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+        }
+        hasher.update(&chunk);
+        if file.write_all(&chunk).is_err() {
+            let _ = fs::remove_file(&path);
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+    if file.sync_all().is_err() {
+        let _ = fs::remove_file(&path);
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let hash = format!("{:x}", hasher.finalize());
+    if !update_hmac_ok(&state, &headers, &id, "artifact", &hash) {
+        let _ = fs::remove_file(&path);
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let envelope = match fs::read(root.join("manifest.json")) {
+        Ok(x) => x,
+        Err(_) => return StatusCode::CONFLICT.into_response(),
+    };
+    let Some(public_key) = state.update_public_key.as_deref() else {
+        let _ = fs::remove_file(&path);
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Worker update verification key is not configured"})),
+        )
+            .into_response();
+    };
+    if let Err(e) = updater::verify_update_file(
+        &envelope,
+        public_key,
+        build_version(),
+        update_target(),
+        &path,
+    ) {
+        let _ = fs::remove_file(&path);
+        return (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":e}))).into_response();
+    }
+    if let Err(e) = state_write(&root, "staged") {
+        let _ = fs::remove_file(&path);
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail":e}))).into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({"update_id":id,"state":"staged","progress":100})),
+    )
+        .into_response()
+}
+
+async fn update_get(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(r) = update_auth(&state, &headers) {
+        return r;
+    }
+    let root = state.update_dir.clone();
+    if !valid_update_id(&id)
+        || current_update_id(&root) != id
+        || !root.join("manifest.json").exists()
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let manifest = fs::read(root.join("manifest.json")).unwrap_or_default();
+    let version = serde_json::from_slice::<updater::SignedUpdateManifest>(&manifest)
+        .ok()
+        .and_then(|env| serde_json::from_str::<updater::UpdateManifest>(&env.manifest).ok())
+        .map(|m| m.version);
+    Json(json!({"update_id":id,"version":version,"state":state_read(&root),"progress":if root.join("artifact.bin").exists(){100}else{0}})).into_response()
+}
+
+async fn update_cancel(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = update_auth(&state, &headers) {
+        return r;
+    }
+    let _guard = state.update_lock.lock().await;
+    if !valid_update_id(&id)
+        || current_update_id(&state.update_dir) != id
+        || !body.is_empty()
+        || !update_hmac_ok(&state, &headers, &id, "cancel", &digest_hex(&body))
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let root = state.update_dir.clone();
+    if !matches!(state_read(&root).as_str(), "created" | "staged") {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"detail":"Activated updates cannot be cancelled"})),
+        )
+            .into_response();
+    }
+    let _ = fs::remove_file(root.join("manifest.json"));
+    let _ = fs::remove_file(root.join("artifact.bin"));
+    let _ = state_write(&root, "cancelled");
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn update_activate(
+    State(state): State<AppState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if let Err(r) = update_auth(&state, &headers) {
+        return r;
+    }
+    let _guard = state.update_lock.lock().await;
+    if !valid_update_id(&id)
+        || current_update_id(&state.update_dir) != id
+        || !body.is_empty()
+        || !update_hmac_ok(&state, &headers, &id, "activate", &digest_hex(&body))
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let root = state.update_dir.clone();
+    if state_read(&root) != "staged" {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"detail":"A verified artifact is required before activation"})),
+        )
+            .into_response();
+    }
+    let (helper, trigger) = if cfg!(windows) {
+        let base = state.update_dir.parent().unwrap_or_else(|| Path::new("."));
+        (
+            base.join("run-update-job.ps1"),
+            (
+                "schtasks",
+                vec![
+                    "/Run".to_owned(),
+                    "/TN".to_owned(),
+                    "Trussium MCP Sandbox Update".to_owned(),
+                ],
+            ),
+        )
+    } else {
+        let base = state.update_dir.parent().unwrap_or_else(|| Path::new("."));
+        let helper = base.join("run-update-job.sh");
+        if cfg!(target_os = "macos") {
+            // `UID` is not reliably exported into launchd jobs. The Sandbox
+            // runs as the logged-in user, so resolve that user's numeric ID
+            // from the process credentials rather than defaulting to gui/0.
+            let uid = env::var("UID")
+                .ok()
+                .filter(|value| !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()))
+                .or_else(|| {
+                    std::process::Command::new("id")
+                        .arg("-u")
+                        .output()
+                        .ok()
+                        .filter(|output| output.status.success())
+                        .and_then(|output| String::from_utf8(output.stdout).ok())
+                        .map(|value| value.trim().to_owned())
+                        .filter(|value| {
+                            !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+                        })
+                });
+            let Some(uid) = uid else {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    Json(json!({"detail":"Could not resolve the logged-in macOS user for the update service"})),
+                )
+                    .into_response();
+            };
+            (
+                helper,
+                (
+                    "launchctl",
+                    vec![
+                        "kickstart".into(),
+                        format!("gui/{uid}/com.trussium.mcp-sandbox.updater"),
+                    ],
+                ),
+            )
+        } else {
+            (
+                helper,
+                (
+                    "systemctl",
+                    vec![
+                        "--user".into(),
+                        "start".into(),
+                        "trussium-mcp-sandbox-update.service".into(),
+                    ],
+                ),
+            )
+        }
+    };
+    if !helper.is_file() {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Supervised update helper is not installed"})),
+        )
+            .into_response();
+    }
+    if let Err(e) = state_write(&root, "queued") {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail":e}))).into_response();
+    }
+    let result = Command::new(trigger.0).args(trigger.1).status().await;
+    if !matches!(result, Ok(s) if s.success()) {
+        let _ = state_write(&root, "staged");
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"detail":"Could not start the supervised update helper"})),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({"update_id":id,"state":"queued"})),
+    )
+        .into_response()
+}
+
 async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if state.fleet_mode && state.token.is_none() {
         return (
@@ -390,6 +1106,7 @@ async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Respons
         .unwrap_or_else(|| vec!["all".into()]);
     Json(json!({
         "node_id": state.node_id,
+        "version": option_env!("TRUSSIUM_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
         "hostname": hostname,
         "os": python_os_name(),
         "arch": python_arch_name(),
@@ -1620,6 +2337,7 @@ mod tests {
     use super::*;
     use axum::body::Body;
     use http_body_util::BodyExt;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
     use tempfile::tempdir;
     use tower::ServiceExt;
 
@@ -1632,6 +2350,8 @@ mod tests {
             platform_auth: false,
             node_id: "node-a".into(),
             approval_secret: Some("a".repeat(40)),
+            pairing: None,
+            tls_enabled: false,
             approval_state_path: root.join(".approval-state"),
             allowed_tools: if fleet {
                 Some(
@@ -1645,6 +2365,9 @@ mod tests {
             },
             fleet_mode: fleet,
             node_info_requests: Arc::new(AtomicU64::new(0)),
+            update_dir: root.join(".updates"),
+            update_public_key: None,
+            update_lock: Arc::new(AsyncMutex::new(())),
             #[cfg(feature = "browser")]
             browser: Arc::new(browser::BrowserSession::default()),
             #[cfg(feature = "browser")]
@@ -1654,6 +2377,50 @@ mod tests {
             #[cfg(feature = "desktop")]
             desktop_enabled: false,
         }
+    }
+
+    fn signed_update_header(
+        secret: &str,
+        node: &str,
+        id: &str,
+        action: &str,
+        payload: &[u8],
+    ) -> String {
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(
+            format!(
+                "trussium-update-v1\n{node}\n{id}\n{action}\n{}",
+                digest_hex(payload)
+            )
+            .as_bytes(),
+        );
+        format!("{:x}", mac.finalize().into_bytes())
+    }
+
+    fn signed_update_envelope(
+        version: &str,
+        target: &str,
+        artifact: &[u8],
+        seed: &[u8; 32],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let pair = Ed25519KeyPair::from_seed_unchecked(seed).unwrap();
+        let manifest = updater::UpdateManifest {
+            schema: 1,
+            version: version.into(),
+            target: target.into(),
+            artifact_name: "worker-update.bin".into(),
+            sha256: digest_hex(artifact),
+            size: artifact.len() as u64,
+        };
+        let raw = serde_json::to_string(&manifest).unwrap();
+        let envelope = updater::SignedUpdateManifest {
+            manifest: raw.clone(),
+            signature: URL_SAFE_NO_PAD.encode(pair.sign(raw.as_bytes()).as_ref()),
+        };
+        (
+            serde_json::to_vec(&envelope).unwrap(),
+            pair.public_key().as_ref().to_vec(),
+        )
     }
 
     fn review_git(root: &Path, args: &[&str]) {
@@ -1682,6 +2449,85 @@ mod tests {
         let status = response.status();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn pairing_route_fails_closed_without_https() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let app = router(state(root, Some("node-token"), true));
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/pair/claim")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        r#"{"node_id":"node-a","code":"0123-4567-89AB-CDEF"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    }
+
+    #[tokio::test]
+    async fn pairing_route_returns_credentials_once_for_selected_node() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let state_path = root.join("pairing-state.json");
+        let code = pairing::issue_local_code(&state_path).unwrap();
+        let mut app_state = state(root, Some("node-token"), true);
+        app_state.tls_enabled = true;
+        app_state.pairing = Some(Arc::new(
+            pairing::PairingService::new(
+                state_path,
+                "node-a".into(),
+                "node-token".into(),
+                "a".repeat(40),
+            )
+            .unwrap(),
+        ));
+        let app = router(app_state);
+        let body = serde_json::json!({"node_id":"node-a","code":code});
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/pair/claim")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store, no-cache, max-age=0"
+        );
+        let response_body = to_bytes(response.into_body(), MAX_REQUEST_BYTES)
+            .await
+            .unwrap();
+        let credentials: Value = serde_json::from_slice(&response_body).unwrap();
+        assert_eq!(credentials["node_id"], "node-a");
+        assert_eq!(credentials["mcp_token"], "node-token");
+        assert_eq!(credentials["approval_secret"], "a".repeat(40));
+
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/pair/claim")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::GONE);
     }
 
     #[tokio::test]
@@ -1898,6 +2744,214 @@ mod tests {
                 .iter()
                 .any(|t| t["name"] == "get_workspace_info")
         );
+    }
+
+    #[tokio::test]
+    async fn update_status_is_authenticated_and_reports_only_supported_local_state() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("node-token"), true));
+        let unauthorized = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/v1/updates/status")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri("/v1/updates/status")
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(body["node_id"], "node-a");
+        assert_eq!(body["version"], build_version());
+        assert_eq!(body["target"], update_target());
+        assert_eq!(body["policy"], "manual");
+        assert_eq!(body["state"], "idle");
+        assert!(body["update"].is_null());
+        assert!(matches!(
+            body["remote_activation"].as_str(),
+            Some("available" | "unavailable")
+        ));
+    }
+
+    #[tokio::test]
+    async fn remote_update_creation_fails_closed_without_https_and_approval_hmac() {
+        let root = tempdir().unwrap();
+        let app = router(state(root.path(), Some("node-token"), true));
+        let body = br#"{"update_id":"123e4567-e89b-12d3-a456-426614174000","manifest":"e30"}"#;
+        let no_tls = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/updates")
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", "bad")
+                    .body(Body::from(body.as_slice()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(no_tls.status(), StatusCode::SERVICE_UNAVAILABLE);
+
+        let mut secure_state = state(root.path(), Some("node-token"), true);
+        secure_state.tls_enabled = true;
+        let app = router(secure_state);
+        let bad_hmac = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/updates")
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", "bad")
+                    .body(Body::from(body.as_slice()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_hmac.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn remote_update_creation_persists_exact_signed_envelope_only_after_hmac() {
+        let root = tempdir().unwrap();
+        let mut secure_state = state(root.path(), Some("node-token"), true);
+        secure_state.tls_enabled = true;
+        let app = router(secure_state);
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        let manifest = URL_SAFE_NO_PAD.encode(br#"{"test":"signed-envelope-bytes"}"#);
+        let payload = serde_json::to_vec(&json!({"update_id":id,"manifest":manifest})).unwrap();
+        let hmac = signed_update_header(&"a".repeat(40), "node-a", id, "create", &payload);
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/updates")
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", hmac)
+                    .body(Body::from(payload))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::ACCEPTED);
+        assert_eq!(
+            fs::read(root.path().join(".updates/manifest.json")).unwrap(),
+            br#"{"test":"signed-envelope-bytes"}"#
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join(".updates/update_id")).unwrap(),
+            id
+        );
+        assert_eq!(state_read(&root.path().join(".updates")), "created");
+    }
+
+    #[tokio::test]
+    async fn remote_update_upload_verifies_signed_artifact_and_activation_fails_closed_without_helper()
+     {
+        let root = tempdir().unwrap();
+        let artifact = b"signed worker fixture v2";
+        let (envelope, key) =
+            signed_update_envelope("999.0.0", update_target(), artifact, &[7; 32]);
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        let mut secure_state = state(root.path(), Some("node-token"), true);
+        secure_state.tls_enabled = true;
+        secure_state.update_public_key = Some(key);
+        let app = router(secure_state);
+        let create_body = serde_json::to_vec(&json!({
+            "update_id": id,
+            "manifest": URL_SAFE_NO_PAD.encode(&envelope),
+        }))
+        .unwrap();
+        let create_hmac =
+            signed_update_header(&"a".repeat(40), "node-a", id, "create", &create_body);
+        let created = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/updates")
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", create_hmac)
+                    .body(Body::from(create_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(created.status(), StatusCode::ACCEPTED);
+
+        let artifact_hmac =
+            signed_update_header(&"a".repeat(40), "node-a", id, "artifact", artifact);
+        let uploaded = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("PUT")
+                    .uri(format!("/v1/updates/{id}/artifact"))
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", artifact_hmac)
+                    .body(Body::from(artifact.as_slice()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(uploaded.status(), StatusCode::OK);
+        assert_eq!(state_read(&root.path().join(".updates")), "staged");
+        assert_eq!(
+            fs::read(root.path().join(".updates/artifact.bin")).unwrap(),
+            artifact
+        );
+
+        let status = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("GET")
+                    .uri(format!("/v1/updates/{id}"))
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status.status(), StatusCode::OK);
+        let status_body: Value =
+            serde_json::from_slice(&status.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(status_body["state"], "staged");
+        assert_eq!(status_body["version"], "999.0.0");
+
+        let activation_hmac = signed_update_header(&"a".repeat(40), "node-a", id, "activate", &[]);
+        let activation = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/updates/{id}/activate"))
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", activation_hmac)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(activation.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(state_read(&root.path().join(".updates")), "staged");
     }
 
     #[tokio::test]

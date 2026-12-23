@@ -1,20 +1,21 @@
 # Trussium MCP Sandbox
 
-Containerized coding and Playwright computer-use MCP server (`POST /v1/mcp`)
-designed to pair with the Trussium runtime via `RemoteMCPTool` and `ToolPolicyAdapter`.
+Rust MCP server for workspace, browser, and desktop tools (`POST /v1/mcp`),
+designed to pair with the Trussium runtime via `RemoteMCPTool` and
+`ToolPolicyAdapter`.
 
 ## Exposed Tools
 
 * **Coding (jailed to `WORKSPACE_ROOT`)**:
   * `get_workspace_info` (read-only; returns `WORKSPACE_ROOT` without invoking a shell), `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
-* **Browser Computer Use (Playwright Chromium)**:
+* **Browser Computer Use (optional Rust CDP feature)**:
   * `browser_navigate`, `browser_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot` (returns base64 PNG)
   * `WS /v1/browser/stream`: live CDP `Page.startScreencast` JPEG frame stream, authenticated with an `Authorization: Bearer …` header.
-* **Native OS Desktop UI (`DesktopSession`)**:
+* **Native OS Desktop UI (optional Rust feature)**:
   * `desktop_screenshot`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `app_list_windows`, `app_focus`
   * Select backend via `DESKTOP_BACKEND` (`macos`, `linux-x11`, `linux-wayland`, `linux-xvfb`, `windows`) or auto-detect from `sys.platform`.
   * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) or pass `max_dim` to `desktop_screenshot` or `browser_screenshot` to proportionally downscale high-DPI/Retina PNGs for low-context local vision-language models.
-  * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the terminal/Python process running the server, and keep host-native approval gates enabled.
+  * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the Sandbox process, and keep host-native approval gates enabled.
 
 ## Hosted workspace review
 
@@ -38,36 +39,42 @@ mkdir -p workspace
 MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
 ```
 
-`Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` now default to the
-Rust service (`trussium-mcp-sandbox-rs`) for core workspace/coding tools.
-`Dockerfile.python` is retained for the Python + Playwright Chromium image:
+`Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` default to the Rust
+service (`trussium-mcp-sandbox-rs`). `Dockerfile.python` is a legacy
+compatibility image; the Rust service is the supported runtime and release
+path. Browser and desktop support are optional Rust build features and are not
+enabled in the default container image.
+
+To build a browser-capable Rust Sandbox, install Chrome or Chromium on the node
+and build the optional `browser` feature:
 
 ```bash
-docker build -f Dockerfile.python -t trussium-mcp-sandbox:python .
+cargo build --release --manifest-path rust/Cargo.toml --features browser
 ```
 
-Browser automation is an optional capability. For a Python install, install the
-browser extra and its Chromium runtime on the computer that runs the Sandbox:
-
-```bash
-python -m pip install 'trussium-mcp-sandbox[browser]'
-python -m playwright install chromium
-```
-
-Restart the Sandbox after installing it. Nodes without a working
-Playwright/Chromium setup no longer advertise browser support or list browser
-tools, so the Harness will not route browser actions to a node that cannot run
-them. Desktop control is a separate optional capability and is not enabled by
-installing this extra.
-The Sandbox checks that Chromium can start before advertising browser support.
-Use an operating system supported by the installed Playwright release; the
-current [Playwright system requirements](https://playwright.dev/python/docs/intro#system-requirements)
-list macOS 14 or later. Older Macs can still run non-browser Sandbox tools, but
-use a supported macOS or Linux host for browser automation.
+Set `SANDBOX_CHROME_PATH` when Chrome is not discoverable through the system
+path. The Sandbox advertises browser tools only when its browser backend can
+start. Desktop control is independent and is enabled with `--features desktop`.
+The macOS release binaries target macOS 11.0 and later; browser use also
+depends on a Chrome or Chromium build that supports the worker's macOS version.
+See [Fleet setup](docs/FLEET_SETUP.md#macos-version-range) for the current
+validation boundary.
 
 ## Kubernetes Deployment
 
-Apply [deploy/kubernetes.yaml](deploy/kubernetes.yaml) after creating the `trussium-mcp-sandbox` Secret (`token` key) in `trussium-system`.
+The standalone manifest is a worker-only deployment. It expects a
+`trussium-mcp-sandbox` Secret with `token` and `approval-secret` keys plus a
+`trussium-mcp-sandbox-tls` TLS Secret. Configure the certificate for the
+in-cluster service DNS name and make its issuing CA trusted by the Harness.
+The service is reachable inside the cluster at
+`https://trussium-mcp-sandbox.trussium-system.svc:8080/v1/mcp`; mDNS is disabled
+for this deployment. See [Kubernetes worker setup](docs/FLEET_SETUP.md#kubernetes-worker).
+
+This manifest does not install or configure the Harness. The Operator-managed
+co-deployment path is tracked separately in
+[Operator issue #294](https://github.com/trussiumhq/trussium-operator/issues/294);
+until that work is merged and validated, do not treat Operator auto-registration
+as a secure TLS fleet connection.
 
 ## Trussium Wiring
 
@@ -85,10 +92,15 @@ For a single local Sandbox, set the Harness MCP endpoint to
 `http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
 For remote computer use, run one Sandbox per computer, give each node a unique
 ID, bearer token, fleet approval secret, and approved `WORKSPACE_ROOT`. The
-Sandbox can optionally advertise itself on the local link with mDNS/DNS-SD
-when `SANDBOX_MDNS_ENABLED=true`; the Harness still requires an explicit
-user connect and authenticated node verification. The friendly hostname shown
-to users is separate from the unique DNS-SD endpoint hostname used to connect.
+Rust Sandbox automatically advertises itself on the local link with mDNS/DNS-SD
+when a stable `SANDBOX_NODE_ID` and node bearer token are configured. Set
+`SANDBOX_MDNS_ENABLED=false` to disable Rust advertising. A standalone Rust
+server without those credentials stays quiet unless discovery is explicitly
+enabled; explicit enablement still requires the ID and token. The legacy Python
+implementation is not the supported release path. The Harness still requires
+an explicit user connect and authenticated node verification. The friendly
+hostname shown to users is separate from the unique DNS-SD endpoint hostname
+used to connect.
 For HTTPS, the trusted certificate must include that endpoint hostname in its
 SAN. Manual endpoint entry remains available. Discovery does not require
 internet access and does not authorize a node. The Harness owns node
@@ -104,11 +116,13 @@ for the selected node and run, carrying the tool and arguments. The Sandbox
 validates the permit's signature, node, run ID (against the request's
 `X-Trussium-Run-ID` header), tool, arguments, expiry, and replay
 status. It still applies `SANDBOX_ALLOWED_TOOLS` and `WORKSPACE_ROOT` policy.
-Local mode remains compatible and does not require fleet permits. Pairing codes,
-NAT traversal, and broad subnet scanning are not supported. mDNS/DNS-SD is
-limited to the local network link and may be blocked by Wi-Fi client isolation,
-multicast filtering, or firewall rules. It normally does not cross routers or
-VLANs.
+Local mode remains compatible and does not require fleet permits. Short-lived
+pairing codes are supported through HTTPS when the Harness trusts the node
+certificate and its SAN matches the discovered endpoint. Plain HTTP manual
+registration does not support secure pairing. NAT traversal and broad subnet
+scanning are not supported. mDNS/DNS-SD is limited to the local network link
+and may be blocked by Wi-Fi client isolation, multicast filtering, or firewall
+rules. It normally does not cross routers or VLANs.
 
 Consumed permit nonces are stored transactionally in SQLite at
 `SANDBOX_APPROVAL_STATE_PATH`. Keep this file on durable, node-local storage so
@@ -149,13 +163,14 @@ automatically. Browser tools and the authenticated screenshot WebSocket are
 advertised only when the browser starts. Native desktop control is
 available through an optional Rust `desktop` feature, and the Rust screenshot
 stream polls PNG frames rather than using Playwright's screencast stream.
-IPv4 mDNS/DNS-SD node advertising is implemented, and in Rust a node with
-`SANDBOX_NODE_ID` and a node bearer token advertises automatically; set
-`SANDBOX_MDNS_ENABLED=false` to disable it. Standalone Rust servers stay quiet
-unless discovery is explicitly enabled. Discovery remains non-authoritative:
-Harness verifies a selected node using its bearer token, and manual endpoint
-entry remains available when multicast is blocked. Python discovery remains
-opt-in.
+IPv4 mDNS/DNS-SD node advertising is implemented. Rust advertises when
+`SANDBOX_NODE_ID` and a node bearer token are configured; set
+`SANDBOX_MDNS_ENABLED=false` to disable it. A standalone Rust server without
+those node credentials stays quiet unless discovery is explicitly enabled;
+explicit enablement still requires a stable node ID and token. Discovery
+remains non-authoritative: the Harness verifies a selected node using its
+bearer token, and manual endpoint entry remains available when multicast is
+blocked. Python discovery remains opt-in.
 The Rust service selects private LAN addresses by enumerating active,
 non-point-to-point local interfaces, so address selection does not depend on
 resolving the machine hostname through a DNS server. Set

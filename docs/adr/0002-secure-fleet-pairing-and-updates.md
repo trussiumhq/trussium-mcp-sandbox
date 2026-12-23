@@ -1,0 +1,62 @@
+# ADR 0002: Explicit LAN pairing and signed worker updates
+
+- **Status:** Accepted; implementation is in progress
+- **Date:** 2026-12-22
+
+## Context
+
+The Harness needs to discover and operate Sandbox nodes on a private Wi-Fi LAN,
+including when the internet gateway is unavailable. mDNS records are
+unauthenticated and can be spoofed, so discovery cannot establish trust or
+grant access. Copying permanent node credentials by hand makes enrollment
+error-prone. Remote worker updates must also work without treating LAN
+discovery or a downloaded artifact as trustworthy.
+
+## Decision
+
+- mDNS/DNS-SD advertises only non-secret node identity and capability hints.
+  The user explicitly selects and pairs each node; discovery never selects a
+  run target or silently redirects work.
+- A node issues a short-lived, single-use pairing code locally. The Harness
+  claims it over HTTPS with normal certificate-chain and hostname validation,
+  checks the returned stable node ID using the issued node token, and only
+  then persists credentials. There is no plaintext HTTP pairing or silent
+  trust-on-first-use certificate bypass.
+- Each Harness run retains its selected node. If that node goes offline, the
+  action fails closed rather than moving to a different worker.
+- Worker update packages are verified against a signed manifest and a
+  configured public key before staging. Activation keeps a rollback copy;
+  the service must restart and pass a health check before the prior version is
+  discarded. A single-node restart can interrupt work.
+- Offline LAN update relay is a Harness distribution path, not a trust bypass:
+  the worker performs the same signature, version, target, size, and digest
+  checks regardless of where bytes came from.
+
+## Consequences
+
+- Pairing requires a certificate trusted by the Harness and whose SAN matches
+  the advertised endpoint hostname. Installers must make this trust setup
+  understandable and may not claim one-click pairing before certificate
+  provisioning is available.
+- HTTP remains available only as an explicitly acknowledged trusted-LAN
+  fallback for existing manual registration. It is unencrypted and is not a
+  secure pairing transport.
+- Platform manager scripts can apply a locally supplied signed artifact,
+  restart the user service, check `/health/live`, and roll back on failure.
+  They do not yet implement Harness-driven downloads, update policy/progress,
+  authenticated version confirmation, or LAN relay. The release workflow also
+  requires the repository signing secret before it can publish update assets.
+- macOS compatibility targets the full range from 11.0 through every later
+  supported macOS release, on Intel and Apple Silicon where the OS supports
+  that architecture. Packages use a minimum deployment target of 11.0. This
+  build setting is not proof of runtime support; test the oldest release and
+  current release on each architecture before making a compatibility claim.
+
+## Revisit when
+
+The pairing flow has cross-process single-use guarantees and tested certificate
+validation; installers provide a documented trusted TLS setup; signed updates
+are staged, restarted, health-checked, and rolled back on failure; and package
+tests pass on macOS 11.7.4 and the current macOS release on both supported
+architectures where hardware is available. Those checkpoints do not replace
+dependency and release validation across the full 11+ target range.

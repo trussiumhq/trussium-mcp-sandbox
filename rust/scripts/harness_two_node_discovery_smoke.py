@@ -34,6 +34,10 @@ try:
     import trussium_sdk  # noqa: F401
 except ModuleNotFoundError:
     sdk = types.ModuleType("trussium_sdk")
+    class APIError(Exception):
+        """Minimal SDK error type needed when importing the Harness server."""
+
+    sdk.APIError = APIError  # type: ignore[attr-defined]
     sdk.TrussiumClient = object  # type: ignore[attr-defined]
     sys.modules["trussium_sdk"] = sdk
 

@@ -222,6 +222,7 @@ fn focus_app_blocking(app_name: &str) -> Result<Value, String> {
     Ok(json!({"focused": app_name, "os": std::env::consts::OS}))
 }
 
+#[cfg(target_os = "linux")]
 fn sway_app_id_criteria(app_name: &str) -> String {
     let escaped = app_name
         .chars()
@@ -371,6 +372,7 @@ mod tests {
         assert!(parse_button("side").is_err());
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn sway_app_id_criteria_escapes_user_supplied_metacharacters() {
         assert_eq!(

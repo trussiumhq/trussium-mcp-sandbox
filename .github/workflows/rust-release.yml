@@ -1,0 +1,241 @@
+name: Rust Sandbox release artifacts
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to package
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ matrix.label }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            update_target: linux-x86_64
+            suffix: linux-x86_64.tar.gz
+          - label: macos-11plus-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            update_target: macos-x86_64
+            suffix: macos-11plus-x86_64.tar.gz
+          - label: macos-11plus-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            update_target: macos-arm64
+            suffix: macos-11plus-arm64.tar.gz
+          - label: windows-x86_64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            update_target: windows-x86_64
+            suffix: windows-x86_64.zip
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.target, 'apple-darwin') && '11.0' || '' }}
+      TRUSSIUM_BUILD_VERSION: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Require update signing key
+        env:
+          TRUSSIUM_UPDATE_SIGNING_KEY_PEM: ${{ secrets.TRUSSIUM_UPDATE_SIGNING_KEY_PEM }}
+        shell: bash
+        run: |
+          if [ -z "$TRUSSIUM_UPDATE_SIGNING_KEY_PEM" ]; then
+            echo "Repository secret TRUSSIUM_UPDATE_SIGNING_KEY_PEM is required to publish signed worker updates." >&2
+            exit 1
+          fi
+      - name: Install manifest signing dependency
+        run: python -m pip install --disable-pip-version-check cryptography
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Build release binary
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }}
+      - name: Sign executable update manifest
+        shell: bash
+        env:
+          TRUSSIUM_UPDATE_SIGNING_KEY_PEM: ${{ secrets.TRUSSIUM_UPDATE_SIGNING_KEY_PEM }}
+        run: |
+          if [[ "${{ runner.os }}" == Windows ]]; then
+            binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs.exe"
+          else
+            binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+          fi
+          artifact="update-artifact-${{ matrix.label }}${{ runner.os == 'Windows' && '.exe' || '' }}"
+          cp "$binary" "$artifact"
+          python scripts/sign-update.py --artifact "$binary" \
+            --version "$TRUSSIUM_BUILD_VERSION" --target "${{ matrix.update_target }}" \
+            --artifact-name "$artifact" \
+            --manifest "update-manifest-${{ matrix.label }}.json" \
+            --public-key "update-public-key-${{ matrix.label }}.txt"
+          cp "update-manifest-${{ matrix.label }}.json" update-manifest.json
+          cp "update-public-key-${{ matrix.label }}.txt" update-public-key.txt
+      - name: Verify macOS deployment floor
+        if: contains(matrix.target, 'apple-darwin')
+        shell: bash
+        run: |
+          binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+          info="$(vtool -show-build "$binary")"
+          echo "$info"
+          echo "$info" | grep -E 'minos[[:space:]]+11[.]'
+      - name: Stage Unix archive
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          export COPYFILE_DISABLE=1
+          mkdir -p dist/trussium-mcp-sandbox
+          cp "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" dist/trussium-mcp-sandbox/
+          cp README.md docs/FLEET_SETUP.md dist/trussium-mcp-sandbox/
+          cp scripts/install-worker.sh scripts/manage-worker.sh scripts/run-update-job.sh dist/trussium-mcp-sandbox/
+          cp update-manifest.json update-public-key.txt dist/trussium-mcp-sandbox/
+          tar -C dist -czf "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.suffix }}" trussium-mcp-sandbox
+          shasum -a 256 "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.suffix }}" > "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.suffix }}.sha256"
+      - name: Stage Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist\trussium-mcp-sandbox | Out-Null
+          Copy-Item "rust\target\${{ matrix.target }}\release\trussium-mcp-sandbox-rs.exe" dist\trussium-mcp-sandbox\
+          Copy-Item README.md, docs\FLEET_SETUP.md dist\trussium-mcp-sandbox\
+          Copy-Item scripts\install-worker.ps1, scripts\manage-worker.ps1, scripts\run-update-job.ps1 dist\trussium-mcp-sandbox\
+          Copy-Item update-manifest.json, update-public-key.txt dist\trussium-mcp-sandbox\
+          $archive = "trussium-mcp-sandbox-$env:TRUSSIUM_BUILD_VERSION-${{ matrix.suffix }}"
+          Compress-Archive -Path dist\trussium-mcp-sandbox\* -DestinationPath $archive
+          (Get-FileHash $archive -Algorithm SHA256).Hash.ToLower() + "  $archive" | Set-Content "$archive.sha256"
+      - name: Build and package-test Debian installer
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: |
+          package="trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-linux-x86_64.deb"
+          bash packaging/linux/build-deb.sh \
+            "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" \
+            update-public-key.txt "$TRUSSIUM_BUILD_VERSION" amd64 "$package"
+          sudo dpkg --install "$package"
+          test -x /usr/bin/trussium-mcp-sandbox-install
+          test -x /usr/bin/trussium-mcp-sandbox-manage
+          test -x /usr/lib/trussium-mcp-sandbox/trussium-mcp-sandbox-rs
+          test -x /usr/lib/trussium-mcp-sandbox/run-update-job.sh
+          test -f /usr/lib/trussium-mcp-sandbox/update-public-key.txt
+          dpkg-query --show trussium-mcp-sandbox
+          sudo dpkg --remove trussium-mcp-sandbox
+          sha256sum "$package" > "$package.sha256"
+      - name: Install WiX Toolset
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.5
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+      - name: Build and package-test Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $package = "trussium-mcp-sandbox-$env:TRUSSIUM_BUILD_VERSION-windows-x86_64.msi"
+          ./packaging/windows/build-msi.ps1 `
+            -Binary "rust\target\${{ matrix.target }}\release\trussium-mcp-sandbox-rs.exe" `
+            -UpdatePublicKey update-public-key.txt `
+            -Version $env:TRUSSIUM_BUILD_VERSION -Output $package
+          $install = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/i', (Resolve-Path $package).Path, '/qn', '/norestart')
+          if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
+          $root = Join-Path $env:ProgramFiles 'Trussium\McpSandbox'
+          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "MSI did not install $file." }
+          }
+          $remove = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/x', (Resolve-Path $package).Path, '/qn', '/norestart')
+          if ($remove.ExitCode -ne 0) { throw "MSI uninstall failed with exit code $($remove.ExitCode)." }
+          (Get-FileHash $package -Algorithm SHA256).Hash.ToLower() + "  $package" | Set-Content "$package.sha256"
+      - name: Build unsigned macOS installer package
+        if: contains(matrix.target, 'apple-darwin')
+        shell: bash
+        run: |
+          version="${TRUSSIUM_BUILD_VERSION#v}"
+          mkdir -p pkgroot/usr/local/bin pkgroot/usr/local/share/trussium-mcp-sandbox
+          export COPYFILE_DISABLE=1
+          cp "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" pkgroot/usr/local/bin/
+          cp scripts/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp scripts/manage-worker.sh scripts/run-update-job.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp update-public-key.txt pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp scripts/manage-worker.sh pkgroot/usr/local/bin/trussium-mcp-sandbox-manage
+          chmod 755 pkgroot/usr/local/bin/trussium-mcp-sandbox-rs pkgroot/usr/local/bin/trussium-mcp-sandbox-manage pkgroot/usr/local/share/trussium-mcp-sandbox/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/manage-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/run-update-job.sh
+          chmod 755 packaging/macos/postinstall
+          pkgbuild --root pkgroot \
+            --scripts packaging/macos \
+            --identifier ai.trussium.mcp-sandbox \
+            --version "$version" \
+            --install-location / \
+            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg"
+          pkgutil --expand "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" pkg-expanded
+          test -f pkg-expanded/Scripts/postinstall
+          bash -n packaging/macos/postinstall
+          grep -F 'local_root="$user_home/.local/share/trussium-mcp-sandbox"' packaging/macos/postinstall
+          grep -F 'exec "$local_binary"' packaging/macos/postinstall
+          grep -F '/usr/bin/sudo -u "$console_user" /usr/bin/install' packaging/macos/postinstall
+          grep -F 'com.trussium.mcp-sandbox.updater' packaging/macos/postinstall
+          grep -F '/usr/bin/sudo -u "$console_user" /usr/bin/tee "$support/node.env"' packaging/macos/postinstall
+          pkgutil --payload-files "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" > pkg-payload.txt
+          grep -F 'usr/local/bin/trussium-mcp-sandbox-rs' pkg-payload.txt
+          grep -F 'usr/local/bin/trussium-mcp-sandbox-manage' pkg-payload.txt
+          grep -F 'usr/local/share/trussium-mcp-sandbox/update-public-key.txt' pkg-payload.txt
+          grep -F 'usr/local/share/trussium-mcp-sandbox/run-update-job.sh' pkg-payload.txt
+          shasum -a 256 "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" > "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg.sha256"
+      - name: Install and smoke-test macOS package on the release runner
+        if: contains(matrix.target, 'apple-darwin')
+        shell: bash
+        run: |
+          bash scripts/test-macos-pkg.sh \
+            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg"
+      - name: Upload archive to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: |
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-${{ matrix.suffix }}
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-${{ matrix.suffix }}.sha256
+            update-manifest-${{ matrix.label }}.json
+            update-public-key-${{ matrix.label }}.txt
+            update-artifact-${{ matrix.label }}${{ runner.os == 'Windows' && '.exe' || '' }}
+
+      - name: Upload macOS installer package
+        if: contains(matrix.target, 'apple-darwin')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: |
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-${{ matrix.label }}.pkg
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-${{ matrix.label }}.pkg.sha256
+
+      - name: Upload Debian installer package
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: |
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-linux-x86_64.deb
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-linux-x86_64.deb.sha256
+
+      - name: Upload Windows installer package
+        if: runner.os == 'Windows'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: |
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-windows-x86_64.msi
+            trussium-mcp-sandbox-${{ github.event.release.tag_name || inputs.tag }}-windows-x86_64.msi.sha256
