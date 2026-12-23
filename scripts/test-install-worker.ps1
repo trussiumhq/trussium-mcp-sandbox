@@ -20,9 +20,10 @@ if ($hasPairCode) {
 }
 $global:TrussiumInstallerTestTasks = @{}
 $script:promptCount = 0
+$script:workspacePromptCount = 0
 
 function Read-Host([string]$Prompt) {
-  if ($Prompt.StartsWith("Workspace")) { return $workspace }
+  if ($Prompt.StartsWith("Workspace")) { $script:workspacePromptCount++; return $workspace }
   if ($Prompt.StartsWith("Trusted TLS") -or $Prompt.StartsWith("TLS private")) { return "" }
   return "worker-ci"
 }
@@ -35,10 +36,13 @@ function Stop-ScheduledTask { param($TaskName, $ErrorAction) if ($global:Trussiu
 function Unregister-ScheduledTask { param($TaskName, $Confirm) $global:TrussiumInstallerTestTasks.Remove($TaskName) | Out-Null }
 
 try {
+  $env:TRUSSIUM_INSTALL_WORKSPACE = $workspace
   & (Join-Path $release "install-worker.ps1") | Out-Null
+  if ($script:workspacePromptCount -ne 0) { throw "Bundled setup unexpectedly prompted for a workspace directory." }
   $envFile = Join-Path $env:APPDATA "Trussium\McpSandbox\node.env"
   if (-not (Test-Path $envFile)) { throw "Installer did not create node.env." }
   $content = Get-Content $envFile -Raw
+  if ($content -notmatch [regex]::Escape("WORKSPACE_ROOT=`"$workspace`"")) { throw "Bundled setup did not save its configured workspace." }
   if ($content -notmatch "SANDBOX_NODE_TOKEN=[0-9a-f]{64}") { throw "Node token was not generated securely." }
   if ($content -notmatch "SANDBOX_FLEET_APPROVAL_SECRET=[0-9a-f]{64}") { throw "Approval secret was not generated securely." }
   $acl = Get-Acl $envFile
@@ -57,6 +61,7 @@ try {
   & (Join-Path $release "manage-worker.ps1") uninstall
   if (-not (Test-Path $envFile)) { throw "Default uninstall unexpectedly removed saved credentials." }
 
+  Remove-Item Env:TRUSSIUM_INSTALL_WORKSPACE
   & (Join-Path $release "install-worker.ps1") | Out-Null
   $env:TRUSSIUM_INSTALL_LOCAL_ONLY = "1"
   & (Join-Path $release "install-worker.ps1") | Out-Null
@@ -73,5 +78,6 @@ try {
 }
 finally {
   Remove-Variable TrussiumInstallerTestTasks -Scope Global -ErrorAction SilentlyContinue
+  Remove-Item Env:TRUSSIUM_INSTALL_WORKSPACE -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
 }

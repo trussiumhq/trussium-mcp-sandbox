@@ -13,8 +13,13 @@ foreach ($helper in @("manage-worker.ps1", "run-update-job.ps1")) {
   Copy-Item -LiteralPath $helperSource -Destination (Join-Path $root $helper) -Force
 }
 
-$workspace = Read-Host "Workspace directory [$env:USERPROFILE]"
-if ([string]::IsNullOrWhiteSpace($workspace)) { $workspace = $env:USERPROFILE }
+if ([string]::IsNullOrWhiteSpace($env:TRUSSIUM_INSTALL_WORKSPACE)) {
+  $workspace = Read-Host "Workspace directory [$env:USERPROFILE]"
+  if ([string]::IsNullOrWhiteSpace($workspace)) { $workspace = $env:USERPROFILE }
+} else {
+  $workspace = $env:TRUSSIUM_INSTALL_WORKSPACE
+}
+New-Item -ItemType Directory -Force $workspace | Out-Null
 $workspace = (Resolve-Path $workspace).Path
 $localOnly = $env:TRUSSIUM_INSTALL_LOCAL_ONLY -eq "1"
 if (-not $localOnly) {

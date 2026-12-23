@@ -57,8 +57,8 @@ chmod +x "$tmp/fakebin"/*
 for platform in Darwin Linux; do
   home="$tmp/home-$platform"
   mkdir -p "$home/workspace"
-  printf '%s\n%s\n\n\n' "$home/workspace" "worker-$platform" | \
-    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" \
+  printf '%s\n\n\n' "worker-$platform" | \
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TRUSSIUM_INSTALL_WORKSPACE="$home/native workspace" \
       bash "$tmp/release/install-worker.sh" >/dev/null
 
   env_file="$home/.config/trussium-mcp-sandbox/node.env"
@@ -69,6 +69,8 @@ for platform in Darwin Linux; do
   grep -Eq '^SANDBOX_NODE_ID=worker-' "$env_file"
   grep -Eq '^SANDBOX_NODE_TOKEN=[0-9a-f]{64}$' "$env_file"
   grep -Eq '^SANDBOX_FLEET_APPROVAL_SECRET=[0-9a-f]{64}$' "$env_file"
+  expected_workspace="$(cd "$home/native workspace" && pwd -P)"
+  grep -Fqx "WORKSPACE_ROOT=\"$expected_workspace\"" "$env_file"
   grep -Eq '^SANDBOX_ALLOWED_TOOLS=get_workspace_info,read_file,search_files$' "$env_file"
   grep -Eq '^TRUSSIUM_UPDATE_PUBLIC_KEY=A{43}$' "$env_file"
   node_token="$(sed -n 's/^SANDBOX_NODE_TOKEN=//p' "$env_file")"

@@ -28,8 +28,13 @@ for manager in manage-worker.sh run-update-job.sh; do
 done
 
 local_only="${TRUSSIUM_INSTALL_LOCAL_ONLY:-0}"
-read -r -p "Workspace directory [$HOME]: " workspace
-workspace="${workspace:-$HOME}"
+if [[ -n "${TRUSSIUM_INSTALL_WORKSPACE:-}" ]]; then
+  workspace="$TRUSSIUM_INSTALL_WORKSPACE"
+else
+  read -r -p "Workspace directory [$HOME]: " workspace
+  workspace="${workspace:-$HOME}"
+fi
+mkdir -p "$workspace"
 workspace="$(cd "$workspace" && pwd -P)"
 if [[ "$local_only" != "1" ]]; then
   read -r -p "Stable node ID [$(hostname -s)]: " node_id
