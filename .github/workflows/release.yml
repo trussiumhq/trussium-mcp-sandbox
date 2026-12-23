@@ -59,9 +59,10 @@ jobs:
           - runner: windows-latest
             asset: windows-x86_64
             target: x86_64-pc-windows-msvc
-          # Apple Silicon runner cross-compiles both slices and creates the
-          # universal executable; this avoids depending on the scarce Intel pool.
-          - runner: macos-15
+          # The macOS 15 Intel runner cross-compiles both Apple targets and
+          # creates the universal executable; this avoids the saturated
+          # Apple Silicon runner queue seen on release validation.
+          - runner: macos-15-intel
             asset: macos-universal
             target: universal-apple-darwin
     runs-on: ${{ matrix.runner }}
