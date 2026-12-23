@@ -28,8 +28,8 @@ function Read-Host([string]$Prompt) {
   return "worker-ci"
 }
 function New-ScheduledTaskAction { param($Execute, $Argument) return [pscustomobject]@{ Execute = $Execute; Argument = $Argument } }
-function New-ScheduledTaskTrigger { param($AtLogOn, $User) return [pscustomobject]@{ User = $User } }
-function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Description, $Force) $script:taskPresent = $true }
+function New-ScheduledTaskTrigger { param([switch]$AtLogOn, $User) return [pscustomobject]@{ AtLogOn = $AtLogOn.IsPresent; User = $User } }
+function Register-ScheduledTask { param($TaskName, $Action, $Trigger, $Description, [switch]$Force) $script:taskPresent = $true }
 function Get-ScheduledTask { param($TaskName, $ErrorAction) if ($script:taskPresent) { return [pscustomobject]@{ TaskName = $TaskName; State = $script:taskState } }; return $null }
 function Start-ScheduledTask { param($TaskName) $script:taskState = "Running" }
 function Stop-ScheduledTask { param($TaskName, $ErrorAction) $script:taskState = "Ready" }
