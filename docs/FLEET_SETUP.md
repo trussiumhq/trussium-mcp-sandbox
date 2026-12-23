@@ -68,6 +68,28 @@ browser actions this node should be able to perform in
 `SANDBOX_ALLOWED_TOOLS`, as in the example above. Restart the Sandbox after
 changing its build or environment; the Harness learns capabilities and
 effective permissions from the running node after it reconnects.
+
+## Rust releases and updates
+
+New GitHub releases include Rust Sandbox archives for Linux x86_64, Windows
+x86_64, and universal macOS, alongside `SHA256SUMS` and per-archive checksums.
+The archives have GitHub build-provenance attestations. Verify an archive before
+installing it:
+
+```bash
+gh attestation verify trussium-mcp-sandbox-v<VERSION>-linux-x86_64.tar.gz \
+  --repo trussiumhq/trussium-mcp-sandbox
+```
+
+The Sandbox does not install updates by itself yet. To update a running node,
+install the verified release archive and restart the Sandbox process. The node
+will be briefly unavailable while it restarts; the Harness can reconnect to the
+same registered node afterward and will not redirect an in-flight run to a
+different node. A remotely initiated updater still needs an installed service
+supervisor, release verification in the worker, staged replacement, and rollback
+handling. A single-process node cannot replace its executable while preserving
+the same live MCP connection.
+
 For Rust desktop control, build with `--features desktop` and set
 `SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
 Generate a different approval secret for every node; the example creates 48
