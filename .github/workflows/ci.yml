@@ -116,7 +116,11 @@ jobs:
           node-version: 22
       - name: Install Chromium for the Rust CDP backend
         run: |
-          npm install --no-save playwright@1.56.1
+          for attempt in 1 2 3 4 5; do
+            if npm install --no-save --fetch-retries=5 playwright@1.56.1; then break; fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
           npx playwright install --with-deps chromium
           chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) -perm -u+x -print -quit)"
           test -n "$chrome_path"
@@ -155,7 +159,11 @@ jobs:
           python-version: "3.12"
       - name: Install Chromium for browser integration coverage
         run: |
-          npm install --no-save playwright@1.56.1
+          for attempt in 1 2 3 4 5; do
+            if npm install --no-save --fetch-retries=5 playwright@1.56.1; then break; fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
           npx playwright install --with-deps chromium
           chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \
             \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) \
