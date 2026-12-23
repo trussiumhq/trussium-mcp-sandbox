@@ -170,48 +170,13 @@ jobs:
           path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
           if-no-files-found: error
 
-  publish-rust-assets:
-    needs: [release, rust-binary]
+  # GITHUB_TOKEN-created releases do not trigger another workflow from the
+  # release event. Call the signed package workflow directly so every stable
+  # release gets installer scripts, update metadata, and OS packages.
+  signed-worker-release:
+    needs: release
     if: needs.release.outputs.tag != '' && github.event_name == 'push'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: rust-release-*
-          path: dist
-          merge-multiple: true
-      - name: Create aggregate checksums
-        run: |
-          cd dist
-          sha256sum trussium-mcp-sandbox-*.tar.gz trussium-mcp-sandbox-*.zip > SHA256SUMS
-      - name: Publish provenance bundle sidecars
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          shopt -s nullglob
-          for archive in dist/trussium-mcp-sandbox-*.tar.gz dist/trussium-mcp-sandbox-*.zip; do
-            bundle_dir="$(mktemp -d)"
-            (
-              cd "$bundle_dir"
-              gh attestation download "$GITHUB_WORKSPACE/$archive" \
-                --repo trussiumhq/trussium-mcp-sandbox \
-                --predicate-type https://slsa.dev/provenance/v1
-            )
-            bundles=("$bundle_dir"/*.jsonl)
-            if [[ ${#bundles[@]} -eq 0 ]]; then
-              echo "No provenance bundle was downloaded for $archive" >&2
-              exit 1
-            fi
-            cat "${bundles[@]}" > "${archive}.sigstore.jsonl"
-            test -s "${archive}.sigstore.jsonl"
-            rm -rf "$bundle_dir"
-          done
-      - name: Publish Rust release assets
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" dist/* --repo trussiumhq/trussium-mcp-sandbox --clobber
+    uses: ./.github/workflows/rust-release.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}
+    secrets: inherit
