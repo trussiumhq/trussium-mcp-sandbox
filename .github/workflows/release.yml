@@ -101,7 +101,7 @@ jobs:
           fi
           archive="trussium-mcp-sandbox-${BUILD_LABEL}-${{ matrix.asset }}"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
-            7z a "dist/${archive}.zip" dist/trussium-mcp-sandbox-rs.exe
+            (cd dist && 7z a "${archive}.zip" trussium-mcp-sandbox-rs.exe)
           else
             tar -C dist -czf "dist/${archive}.tar.gz" trussium-mcp-sandbox-rs
           fi
