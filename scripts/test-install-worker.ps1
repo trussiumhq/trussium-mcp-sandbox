@@ -58,6 +58,14 @@ try {
   if (-not (Test-Path $envFile)) { throw "Default uninstall unexpectedly removed saved credentials." }
 
   & (Join-Path $release "install-worker.ps1") | Out-Null
+  $env:TRUSSIUM_INSTALL_LOCAL_ONLY = "1"
+  & (Join-Path $release "install-worker.ps1") | Out-Null
+  $localOnlyContent = Get-Content $envFile -Raw
+  if ($localOnlyContent -notmatch "(?m)^HOST=127\.0\.0\.1$") { throw "Local-only install did not bind the worker to loopback." }
+  if ($localOnlyContent -notmatch "(?m)^SANDBOX_MDNS_ENABLED=false$") { throw "Local-only install unexpectedly enabled LAN discovery." }
+  if ($localOnlyContent -notmatch "(?m)^SANDBOX_ALLOWED_TOOLS=.*run_command.*browser_navigate.*desktop_screenshot") { throw "Local-only install did not configure available computer tools." }
+  if ($localOnlyContent -match "(?m)^SANDBOX_NODE_ID=") { throw "Local-only install unexpectedly enabled fleet mode." }
+  Remove-Item Env:TRUSSIUM_INSTALL_LOCAL_ONLY
   & (Join-Path $release "manage-worker.ps1") uninstall -Purge
   if (Test-Path $envFile) { throw "Purge uninstall left credentials behind." }
   Write-Host "Windows installer and service lifecycle smoke passed."

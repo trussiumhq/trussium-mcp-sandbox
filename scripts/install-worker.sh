@@ -27,21 +27,29 @@ for manager in manage-worker.sh run-update-job.sh; do
   install -m 700 "$script_dir/$manager" "$root/$manager"
 done
 
+local_only="${TRUSSIUM_INSTALL_LOCAL_ONLY:-0}"
 read -r -p "Workspace directory [$HOME]: " workspace
 workspace="${workspace:-$HOME}"
 workspace="$(cd "$workspace" && pwd -P)"
-read -r -p "Stable node ID [$(hostname -s)]: " node_id
-node_id="${node_id:-$(hostname -s)}"
-if [[ ! "$node_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
-  echo "Node ID may contain only letters, numbers, dot, underscore, and hyphen." >&2
-  exit 2
+if [[ "$local_only" != "1" ]]; then
+  read -r -p "Stable node ID [$(hostname -s)]: " node_id
+  node_id="${node_id:-$(hostname -s)}"
+  if [[ ! "$node_id" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+    echo "Node ID may contain only letters, numbers, dot, underscore, and hyphen." >&2
+    exit 2
+  fi
 fi
 if [[ "$workspace" == *$'\n'* || "$workspace" == *'"'* || "$workspace" == *'\\'* ]]; then
   echo "Workspace path contains characters that cannot be represented safely in the service environment." >&2
   exit 2
 fi
-read -r -p "Trusted TLS certificate PEM path (blank to configure later): " tls_cert
-read -r -p "TLS private key PEM path (blank to configure later): " tls_key
+if [[ "${TRUSSIUM_INSTALL_LOCAL_ONLY:-0}" == "1" ]]; then
+  tls_cert=""
+  tls_key=""
+else
+  read -r -p "Trusted TLS certificate PEM path (blank to configure later): " tls_cert
+  read -r -p "TLS private key PEM path (blank to configure later): " tls_key
+fi
 if [[ -n "$tls_cert" || -n "$tls_key" ]]; then
   if [[ -z "$tls_cert" || -z "$tls_key" || ! -f "$tls_cert" || ! -f "$tls_key" ]]; then
     echo "Provide both existing TLS certificate and private key files, or leave both blank." >&2
@@ -53,21 +61,43 @@ if [[ -n "$tls_cert" || -n "$tls_key" ]]; then
   fi
 fi
 token="$(openssl rand -hex 32)"
-approval="$(openssl rand -hex 32)"
+host="0.0.0.0"
+mdns_enabled=true
+allowed_tools="get_workspace_info,read_file,write_file,edit_file,search_files,run_command,browser_navigate,browser_click,browser_click_at,browser_type,browser_type_text,browser_press_key,browser_scroll,browser_back,browser_forward,browser_screenshot,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll,app_list_windows,app_focus"
+if [[ "$local_only" == "1" ]]; then
+  # The integrated Harness installer keeps the default local worker on
+  # loopback. Remote fleet installation remains an explicit setup path.
+  host="127.0.0.1"
+  mdns_enabled=false
+fi
+if [[ "$local_only" != "1" ]]; then approval="$(openssl rand -hex 32)"; fi
 
 umask 077
-cat > "$env_file" <<EOF
+if [[ "$local_only" == "1" ]]; then
+  cat > "$env_file" <<EOF
+SANDBOX_NODE_TOKEN=$token
+SANDBOX_NODE_POLICY=ask-first
+SANDBOX_ALLOWED_TOOLS=$allowed_tools
+SANDBOX_MDNS_ENABLED=$mdns_enabled
+SANDBOX_PAIRING_STATE_PATH="$root/pairing-state.json"
+HOST=$host
+PORT=8080
+WORKSPACE_ROOT="$workspace"
+EOF
+else
+  cat > "$env_file" <<EOF
 SANDBOX_NODE_ID=$node_id
 SANDBOX_NODE_TOKEN=$token
 SANDBOX_FLEET_APPROVAL_SECRET=$approval
 SANDBOX_NODE_POLICY=ask-first
 SANDBOX_ALLOWED_TOOLS=get_workspace_info,read_file,search_files
-SANDBOX_MDNS_ENABLED=true
+SANDBOX_MDNS_ENABLED=$mdns_enabled
 SANDBOX_PAIRING_STATE_PATH="$root/pairing-state.json"
-HOST=0.0.0.0
+HOST=$host
 PORT=8080
 WORKSPACE_ROOT="$workspace"
 EOF
+fi
 if [[ -n "$tls_cert" ]]; then
   printf 'SANDBOX_TLS_CERTFILE="%s"\nSANDBOX_TLS_KEYFILE="%s"\n' "$tls_cert" "$tls_key" >> "$env_file"
 fi
@@ -163,12 +193,17 @@ EOF
   systemctl --user daemon-reload
 fi
 
-echo "Sandbox installed for node $node_id. Service status: $script_dir/manage-worker.sh status"
-if [[ -n "$tls_cert" ]]; then
-  echo "TLS is configured from the supplied files. Verify the certificate is system-trusted and includes this node's discovered endpoint hostname in its SAN."
+if [[ "$local_only" == "1" ]]; then
+  echo "Local Sandbox installed on loopback for workspace $workspace. Service status: $script_dir/manage-worker.sh status"
+  echo "The Harness setup command will connect this worker automatically. Its generated credentials stay in protected local files."
 else
-  echo "Pairing requires a system-trusted TLS certificate that includes this node's discovered endpoint hostname in its SAN."
+  echo "Sandbox installed for node $node_id. Service status: $script_dir/manage-worker.sh status"
+  if [[ -n "$tls_cert" ]]; then
+    echo "TLS is configured from the supplied files. Verify the certificate is system-trusted and includes this node's discovered endpoint hostname in its SAN."
+  else
+    echo "Pairing requires a system-trusted TLS certificate that includes this node's discovered endpoint hostname in its SAN."
+  fi
+  echo "Run $script_dir/manage-worker.sh pair-code locally to create a one-time code; enter it in Harness Settings → Fleet."
+  echo "Enter the short-lived code in Harness Settings → Fleet. Do not copy or share permanent credentials."
 fi
-echo "Run $script_dir/manage-worker.sh pair-code locally to create a one-time code; enter it in Harness Settings → Fleet."
-echo "Enter the short-lived code in Harness Settings → Fleet. Do not copy or share permanent credentials."
 echo "The protected node configuration is at $env_file; keep it private."

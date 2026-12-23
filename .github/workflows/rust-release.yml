@@ -66,11 +66,19 @@ jobs:
           fi
       - name: Install manifest signing dependency
         run: python -m pip install --disable-pip-version-check cryptography
+      - name: Install Linux browser and desktop automation build libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
+            libpipewire-0.3-dev libwayland-dev libgbm-dev libdrm-dev \
+            libegl1-mesa-dev libclang-dev pkg-config
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
       - name: Build release binary
-        run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }}
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }} --features browser,desktop
       - name: Sign executable update manifest
         shell: bash
         env:

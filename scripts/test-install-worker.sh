@@ -134,9 +134,13 @@ for platform in Darwin Linux; do
   fi
   env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall >/dev/null
   test -f "$env_file" # uninstall preserves credentials unless purge is explicit
-  printf '%s\n%s\n\n\n' "$home/workspace" "worker-$platform" | \
-    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" \
+  printf '%s\n%s\n' "$home/workspace" "worker-$platform" | \
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TRUSSIUM_INSTALL_LOCAL_ONLY=1 \
       bash "$tmp/release/install-worker.sh" >/dev/null
+  grep -q '^HOST=127[.]0[.]0[.]1$' "$env_file"
+  grep -q '^SANDBOX_MDNS_ENABLED=false$' "$env_file"
+  grep -q ',run_command,' "$env_file" || grep -q ',run_command$' "$env_file"
+  ! grep -q '^SANDBOX_NODE_ID=' "$env_file"
   env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall --purge >/dev/null
   test ! -f "$env_file"
 done

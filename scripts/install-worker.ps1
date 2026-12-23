@@ -16,12 +16,20 @@ foreach ($helper in @("manage-worker.ps1", "run-update-job.ps1")) {
 $workspace = Read-Host "Workspace directory [$env:USERPROFILE]"
 if ([string]::IsNullOrWhiteSpace($workspace)) { $workspace = $env:USERPROFILE }
 $workspace = (Resolve-Path $workspace).Path
-$nodeId = Read-Host "Stable node ID [$env:COMPUTERNAME]"
-if ([string]::IsNullOrWhiteSpace($nodeId)) { $nodeId = $env:COMPUTERNAME }
-if ($nodeId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw "Node ID may contain only letters, numbers, dot, underscore, and hyphen." }
+$localOnly = $env:TRUSSIUM_INSTALL_LOCAL_ONLY -eq "1"
+if (-not $localOnly) {
+  $nodeId = Read-Host "Stable node ID [$env:COMPUTERNAME]"
+  if ([string]::IsNullOrWhiteSpace($nodeId)) { $nodeId = $env:COMPUTERNAME }
+  if ($nodeId -notmatch '^[A-Za-z0-9._-]{1,128}$') { throw "Node ID may contain only letters, numbers, dot, underscore, and hyphen." }
+}
 if ($workspace.Contains('"') -or $workspace.Contains("'") -or $workspace.Contains("`n") -or $workspace.Contains("`r")) { throw "Workspace path contains unsupported quote or newline characters." }
-$tlsCert = Read-Host "Trusted TLS certificate PEM path (leave blank to configure later)"
-$tlsKey = Read-Host "TLS private key PEM path (leave blank to configure later)"
+if ($localOnly) {
+  $tlsCert = ""
+  $tlsKey = ""
+} else {
+  $tlsCert = Read-Host "Trusted TLS certificate PEM path (leave blank to configure later)"
+  $tlsKey = Read-Host "TLS private key PEM path (leave blank to configure later)"
+}
 if (-not [string]::IsNullOrWhiteSpace($tlsCert) -or -not [string]::IsNullOrWhiteSpace($tlsKey)) {
   if ([string]::IsNullOrWhiteSpace($tlsCert) -or [string]::IsNullOrWhiteSpace($tlsKey)) { throw "Provide both existing TLS certificate and private key files, or leave both blank." }
   if (-not (Test-Path -LiteralPath $tlsCert -PathType Leaf) -or -not (Test-Path -LiteralPath $tlsKey -PathType Leaf)) { throw "TLS certificate and private key must be existing files." }
@@ -37,17 +45,20 @@ function New-RandomHex([int]$Length) {
   return [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 }
 $token = New-RandomHex 32
-$approval = New-RandomHex 32
+$approval = if ($localOnly) { "" } else { New-RandomHex 32 }
+$mdnsEnabled = (-not $localOnly).ToString().ToLowerInvariant()
+$listenHost = if ($localOnly) { "127.0.0.1" } else { "0.0.0.0" }
+$allowedTools = if ($localOnly) { "get_workspace_info,read_file,write_file,edit_file,search_files,run_command,browser_navigate,browser_click,browser_click_at,browser_type,browser_type_text,browser_press_key,browser_scroll,browser_back,browser_forward,browser_screenshot,desktop_screenshot,desktop_click,desktop_type,desktop_hotkey,desktop_scroll,app_list_windows,app_focus" } else { "get_workspace_info,read_file,search_files" }
 
 @(
-  "SANDBOX_NODE_ID=$nodeId"
+  if (-not $localOnly) { "SANDBOX_NODE_ID=$nodeId" }
   "SANDBOX_NODE_TOKEN=$token"
-  "SANDBOX_FLEET_APPROVAL_SECRET=$approval"
+  if (-not $localOnly) { "SANDBOX_FLEET_APPROVAL_SECRET=$approval" }
   "SANDBOX_NODE_POLICY=ask-first"
-  "SANDBOX_ALLOWED_TOOLS=get_workspace_info,read_file,search_files"
-  "SANDBOX_MDNS_ENABLED=true"
+  "SANDBOX_ALLOWED_TOOLS=$allowedTools"
+  "SANDBOX_MDNS_ENABLED=$mdnsEnabled"
   "SANDBOX_PAIRING_STATE_PATH=`"$(Join-Path $root 'pairing-state.json')`""
-  "HOST=0.0.0.0"
+  "HOST=$listenHost"
   "PORT=8080"
   "WORKSPACE_ROOT=`"$workspace`""
   if (-not [string]::IsNullOrWhiteSpace($tlsCert)) {
@@ -91,12 +102,17 @@ $updateAction = New-ScheduledTaskAction -Execute "powershell.exe" -Argument "-No
 $updateTrigger = New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
 Register-ScheduledTask -TaskName $updateTaskName -Action $updateAction -Trigger $updateTrigger -Description "Apply verified Trussium MCP Sandbox updates" -Force | Out-Null
 Start-ScheduledTask -TaskName $taskName
-Write-Host "Sandbox installed for $nodeId. Check service state with manage-worker.ps1 status."
-if (-not [string]::IsNullOrWhiteSpace($tlsCert)) {
-  Write-Host "TLS paths are configured. Verify the certificate is system-trusted and includes this node's discovered endpoint hostname in its SAN."
+if ($localOnly) {
+  Write-Host "Local Sandbox installed on loopback for workspace $workspace. Check service state with manage-worker.ps1 status."
+  Write-Host "The Harness setup command will connect this worker automatically. Its generated credentials stay in protected local files."
 } else {
-  Write-Host "Pairing requires a system-trusted TLS certificate that includes this node's discovered endpoint hostname in its SAN."
+  Write-Host "Sandbox installed for node $nodeId. Check service state with manage-worker.ps1 status."
+  if (-not [string]::IsNullOrWhiteSpace($tlsCert)) {
+    Write-Host "TLS paths are configured. Verify the certificate is system-trusted and includes this node's discovered endpoint hostname in its SAN."
+  } else {
+    Write-Host "Pairing requires a system-trusted TLS certificate that includes this node's discovered endpoint hostname in its SAN."
+  }
+  Write-Host "Run manage-worker.ps1 pair-code locally to create a one-time code; enter it in Harness Settings > Fleet."
+  Write-Host "Enter the short-lived code in Harness Settings > Fleet. Do not copy or share permanent credentials."
 }
-Write-Host "Run manage-worker.ps1 pair-code locally to create a one-time code; enter it in Harness Settings > Fleet."
-Write-Host "Enter the short-lived code in Harness Settings > Fleet. Do not copy or share permanent credentials."
 Write-Host "The protected node configuration is at $envFile; keep it private."

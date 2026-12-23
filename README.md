@@ -98,9 +98,18 @@ See [docs/TRUSSIUM_INTEGRATION.md](docs/TRUSSIUM_INTEGRATION.md) for registering
 
 The [Trussium Agent Harness](https://github.com/trussiumhq/trussium-agent-harness)
 can use this server for approved filesystem, shell, browser, desktop, and other
-MCP tool calls. The projects are installed and started separately: the Harness
-does not install or launch a Sandbox node for you. Chat and model-only Harness
-workflows do not require the Sandbox.
+MCP tool calls. Chat and model-only Harness workflows do not require the
+Sandbox. For a manual setup, the Harness and Sandbox can still be installed
+and started separately.
+
+For a local worker on the same computer, the Harness provides a guided
+`trussium setup` command. It installs this worker from the matching release,
+creates the node credentials, starts the worker and Harness services, and
+saves the local connection in Harness settings without shell environment
+exports. That integrated setup binds the worker to loopback and disables LAN
+advertising. For another computer, use the worker's platform installer and
+the explicit Fleet pairing flow; do not reuse the loopback-only setup for a
+remote worker.
 
 For a single local Sandbox, set the Harness MCP endpoint to
 `http://127.0.0.1:8080/v1/mcp` and provide its `MCP_SANDBOX_TOKEN` in Settings.
