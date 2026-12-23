@@ -212,4 +212,4 @@ jobs:
       - name: Publish Rust release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ needs.release.outputs.tag }}" dist/* --clobber
+        run: gh release upload "${{ needs.release.outputs.tag }}" dist/* --repo trussiumhq/trussium-mcp-sandbox --clobber
