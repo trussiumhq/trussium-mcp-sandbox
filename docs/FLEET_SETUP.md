@@ -81,14 +81,40 @@ gh attestation verify trussium-mcp-sandbox-v<VERSION>-linux-x86_64.tar.gz \
   --repo trussiumhq/trussium-mcp-sandbox
 ```
 
-The Sandbox does not install updates by itself yet. To update a running node,
-install the verified release archive and restart the Sandbox process. The node
-will be briefly unavailable while it restarts; the Harness can reconnect to the
-same registered node afterward and will not redirect an in-flight run to a
-different node. A remotely initiated updater still needs an installed service
-supervisor, release verification in the worker, staged replacement, and rollback
-handling. A single-process node cannot replace its executable while preserving
-the same live MCP connection.
+The Rust Sandbox can stage and apply a release to itself when its operator
+explicitly enables the capability:
+
+```bash
+SANDBOX_ENABLE_SELF_UPDATE=true
+SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,update_sandbox"
+```
+
+Add these settings to the directly launched node's environment, then restart
+it once to expose the `update_sandbox` MCP tool. The Harness must also allow
+the tool and approve each update through its normal per-node approval flow.
+Call the tool with `latest` or an exact release tag such as `v0.49.0`. The node
+downloads the matching platform archive, verifies its digest and GitHub
+Actions Sigstore provenance
+(using a release sidecar when present or GitHub's public attestation API),
+stages it beside the running executable, and launches a helper to perform the
+replacement. The helper restarts that same node and restores the previous
+binary if the new process does not become healthy.
+
+The node briefly disconnects while its process restarts. This is a supervised
+single-node restart, not zero-downtime deployment; there is no parallel worker
+to keep the old MCP connection alive. Harness runs stay pinned to the selected
+node, and an unavailable node fails closed rather than being silently replaced
+by another node. The process must be allowed to write beside its executable.
+The update tool is off by default, must be explicitly allowlisted, and requires
+Harness approval. Release downloads require internet access. If the node is
+offline, the running binary is not writable, TLS/health settings prevent the
+helper's health check, or the attestation is missing or invalid, the update
+fails without replacing the current executable.
+
+Self-managed restart is currently disabled under systemd and launchd because
+those managers must own the restart and rollback lifecycle. Use the manager's
+release deployment flow for those nodes. Kubernetes nodes should use a rollout
+or image update mechanism instead of this host self-updater.
 
 For Rust desktop control, build with `--features desktop` and set
 `SANDBOX_ENABLE_DESKTOP=true`; the `desktop` feature requires Rust 1.88 or later.
