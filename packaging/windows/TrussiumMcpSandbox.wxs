@@ -12,14 +12,26 @@
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="TRUSSIUMPROGRAMFOLDER" Name="Trussium">
         <Directory Id="INSTALLFOLDER" Name="McpSandbox">
-          <Component Id="SandboxFiles" Guid="*" Bitness="always64">
+          <Component Id="SandboxBinaryComponent" Guid="*" Bitness="always64">
             <File Id="SandboxBinary" Source="$(var.PackageRoot)\trussium-mcp-sandbox-rs.exe" KeyPath="yes" />
-            <File Id="InstallWorker" Source="$(var.PackageRoot)\install-worker.ps1" />
-            <File Id="ManageWorker" Source="$(var.PackageRoot)\manage-worker.ps1" />
-            <File Id="RunUpdateJob" Source="$(var.PackageRoot)\run-update-job.ps1" />
-            <File Id="UpdatePublicKey" Source="$(var.PackageRoot)\update-public-key.txt" />
-            <File Id="Readme" Source="$(var.PackageRoot)\README.md" />
-            <File Id="FleetSetup" Source="$(var.PackageRoot)\FLEET_SETUP.md" />
+          </Component>
+          <Component Id="InstallWorkerComponent" Guid="*" Bitness="always64">
+            <File Id="InstallWorker" Source="$(var.PackageRoot)\install-worker.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="ManageWorkerComponent" Guid="*" Bitness="always64">
+            <File Id="ManageWorker" Source="$(var.PackageRoot)\manage-worker.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="RunUpdateJobComponent" Guid="*" Bitness="always64">
+            <File Id="RunUpdateJob" Source="$(var.PackageRoot)\run-update-job.ps1" KeyPath="yes" />
+          </Component>
+          <Component Id="UpdatePublicKeyComponent" Guid="*" Bitness="always64">
+            <File Id="UpdatePublicKey" Source="$(var.PackageRoot)\update-public-key.txt" KeyPath="yes" />
+          </Component>
+          <Component Id="ReadmeComponent" Guid="*" Bitness="always64">
+            <File Id="Readme" Source="$(var.PackageRoot)\README.md" KeyPath="yes" />
+          </Component>
+          <Component Id="FleetSetupComponent" Guid="*" Bitness="always64">
+            <File Id="FleetSetup" Source="$(var.PackageRoot)\FLEET_SETUP.md" KeyPath="yes" />
           </Component>
         </Directory>
       </Directory>
@@ -42,7 +54,13 @@
     </StandardDirectory>
 
     <Feature Id="MainFeature" Title="Trussium MCP Sandbox" Level="1">
-      <ComponentRef Id="SandboxFiles" />
+      <ComponentRef Id="SandboxBinaryComponent" />
+      <ComponentRef Id="InstallWorkerComponent" />
+      <ComponentRef Id="ManageWorkerComponent" />
+      <ComponentRef Id="RunUpdateJobComponent" />
+      <ComponentRef Id="UpdatePublicKeyComponent" />
+      <ComponentRef Id="ReadmeComponent" />
+      <ComponentRef Id="FleetSetupComponent" />
       <ComponentRef Id="SetupShortcut" />
     </Feature>
   </Package>
