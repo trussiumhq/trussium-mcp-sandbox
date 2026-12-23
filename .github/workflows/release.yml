@@ -3,13 +3,24 @@ name: Release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_preview:
+        description: Build and attest preview binaries without publishing a release
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
 jobs:
   release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release_tag.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -23,3 +34,117 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: uv run semantic-release version
+      - name: Detect release created for this commit
+        id: release_tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_STARTED_AT: ${{ github.run_started_at }}
+        run: |
+          release="$(gh release list --limit 1 --json tagName,publishedAt)"
+          published_at="$(jq -r '.[0].publishedAt // empty' <<<"$release")"
+          tag=""
+          if [[ -n "$published_at" && ( "$published_at" > "$RUN_STARTED_AT" || "$published_at" == "$RUN_STARTED_AT" ) ]]; then
+            tag="$(jq -r '.[0].tagName // empty' <<<"$release")"
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  rust-binary:
+    needs: release
+    if: >-
+      always() && (needs.release.outputs.tag != '' || github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && inputs.build_preview))
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            asset: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+          - runner: windows-latest
+            asset: windows-x86_64
+            target: x86_64-pc-windows-msvc
+          - runner: macos-15-intel
+            asset: macos-universal
+            target: universal-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag || github.sha }}
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          targets: ${{ matrix.target == 'universal-apple-darwin' && 'x86_64-apple-darwin,aarch64-apple-darwin' || matrix.target }}
+      - name: Build Rust Sandbox (Linux and Windows)
+        if: matrix.target != 'universal-apple-darwin'
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release --target ${{ matrix.target }}
+      - name: Build universal Rust Sandbox (macOS)
+        if: matrix.target == 'universal-apple-darwin'
+        shell: bash
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml --locked --release --target aarch64-apple-darwin
+          mkdir -p dist
+          lipo -create \
+            rust/target/x86_64-apple-darwin/release/trussium-mcp-sandbox-rs \
+            rust/target/aarch64-apple-darwin/release/trussium-mcp-sandbox-rs \
+            -output dist/trussium-mcp-sandbox-rs
+      - name: Package and checksum
+        env:
+          BUILD_LABEL: ${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}
+        shell: bash
+        run: |
+          mkdir -p dist
+          if [[ "${{ matrix.target }}" != "universal-apple-darwin" ]]; then
+            binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+            if [[ "${{ runner.os }}" == "Windows" ]]; then binary+=".exe"; fi
+            cp "$binary" dist/
+          fi
+          archive="trussium-mcp-sandbox-${BUILD_LABEL}-${{ matrix.asset }}"
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            7z a "dist/${archive}.zip" dist/trussium-mcp-sandbox-rs.exe
+          else
+            tar -C dist -czf "dist/${archive}.tar.gz" trussium-mcp-sandbox-rs
+          fi
+          cd dist
+          if [[ "${{ runner.os }}" == "Windows" ]]; then
+            certutil -hashfile "${archive}.zip" SHA256 | tail -n 1 | tr -d ' ' > "${archive}.sha256"
+          else
+            shasum -a 256 "${archive}.tar.gz" | awk '{print $1}' > "${archive}.sha256"
+          fi
+      - name: Attest binary release archive
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-release-${{ matrix.asset }}
+          path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
+          if-no-files-found: error
+
+  publish-rust-assets:
+    needs: [release, rust-binary]
+    if: needs.release.outputs.tag != '' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rust-release-*
+          path: dist
+          merge-multiple: true
+      - name: Create aggregate checksums
+        run: |
+          cd dist
+          sha256sum trussium-mcp-sandbox-*.tar.gz trussium-mcp-sandbox-*.zip > SHA256SUMS
+      - name: Publish Rust release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.release.outputs.tag }}" dist/* --clobber
