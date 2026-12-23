@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.18.0 (2026-12-23)
+
+### Features
+
+- Add approval-gated sandbox self-update
+  ([#79](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/79),
+  [`1f27933`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1f27933777c9414eb7f9cc8977071659f9c79136))
+
+
 ## v0.17.0 (2026-12-23)
 
 ### Bug Fixes
