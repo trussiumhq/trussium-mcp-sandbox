@@ -74,6 +74,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.86.0
         with:
           targets: ${{ matrix.target == 'universal-apple-darwin' && 'x86_64-apple-darwin,aarch64-apple-darwin' || matrix.target }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - name: Build Rust Sandbox (Linux and Windows)
         if: matrix.target != 'universal-apple-darwin'
         run: cargo build --manifest-path rust/Cargo.toml --locked --release --target ${{ matrix.target }}
@@ -111,6 +114,36 @@ jobs:
           else
             shasum -a 256 "${archive}.tar.gz" | awk '{print $1}' > "${archive}.sha256"
           fi
+      - name: Verify archive layout and checksum
+        env:
+          BUILD_LABEL: ${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}
+          ASSET: ${{ matrix.asset }}
+          IS_WINDOWS: ${{ runner.os == 'Windows' }}
+        shell: bash
+        run: |
+          python - "${BUILD_LABEL}" "${ASSET}" "${IS_WINDOWS}" <<'PY'
+          import hashlib
+          import sys
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          label, asset, is_windows = sys.argv[1:]
+          stem = f"trussium-mcp-sandbox-{label}-{asset}"
+          archive = Path("dist") / f"{stem}.{'zip' if is_windows == 'true' else 'tar.gz'}"
+          checksum = Path("dist") / f"{stem}.sha256"
+          actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+          assert actual == checksum.read_text().strip(), "archive SHA-256 mismatch"
+          expected = ["trussium-mcp-sandbox-rs.exe" if is_windows == "true" else "trussium-mcp-sandbox-rs"]
+          if is_windows == "true":
+              with zipfile.ZipFile(archive) as package:
+                  entries = [entry.filename for entry in package.infolist() if not entry.is_dir()]
+          else:
+              with tarfile.open(archive, "r:gz") as package:
+                  entries = package.getnames()
+          assert entries == expected, f"unexpected archive entries: {entries}"
+          print(f"Verified {archive.name}: SHA-256 and executable path")
+          PY
       - name: Attest binary release archive
         if: github.event_name != 'pull_request'
         uses: actions/attest-build-provenance@v2
