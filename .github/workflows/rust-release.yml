@@ -26,7 +26,8 @@ jobs:
             update_target: linux-x86_64
             suffix: linux-x86_64.tar.gz
           - label: macos-11plus-x86_64
-            os: macos-15-intel
+            # Apple Silicon runners can cross-compile the Intel Rust target.
+            os: macos-15
             target: x86_64-apple-darwin
             update_target: macos-x86_64
             suffix: macos-11plus-x86_64.tar.gz
