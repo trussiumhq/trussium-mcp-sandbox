@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v0.19.1 (2026-12-23)
+
+### Bug Fixes
+
+- Align Rust toolchain with desktop dependencies
+  ([#85](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/85),
+  [`6b1230e`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/6b1230e8f22b8d52357b3732cfae03e48df178d0))
+
+- Align sandbox toolchain with desktop dependencies
+  ([#85](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/85),
+  [`6b1230e`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/6b1230e8f22b8d52357b3732cfae03e48df178d0))
+
+### Continuous Integration
+
+- Use stable Intel macOS runner ([#85](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/85),
+  [`6b1230e`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/6b1230e8f22b8d52357b3732cfae03e48df178d0))
+
+- Verify deployment floor for both Mac architectures
+  ([#85](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/85),
+  [`6b1230e`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/6b1230e8f22b8d52357b3732cfae03e48df178d0))
+
+
 ## v0.19.0 (2026-12-23)
 
 ### Bug Fixes
