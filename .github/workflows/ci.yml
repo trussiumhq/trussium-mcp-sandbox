@@ -27,7 +27,7 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -105,7 +105,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -145,7 +145,7 @@ jobs:
       SANDBOX_CHROME_NO_SANDBOX: "1"
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
@@ -190,9 +190,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Test natively on Apple Silicon, then cross-compile the Intel target
-        # from the same runner to avoid waiting for a separate Intel pool.
-        os: [ubuntu-24.04, macos-15, windows-latest]
+        # Use the stable Intel macOS pool, then cross-compile the Apple Silicon
+        # target from the same runner so the matrix validates both architectures.
+        os: [ubuntu-24.04, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
@@ -202,8 +202,8 @@ jobs:
         with:
           components: rustfmt, clippy
       - name: Install Intel macOS Rust target
-        if: matrix.os == 'macos-15'
-        run: rustup target add x86_64-apple-darwin
+        if: matrix.os == 'macos-15-intel'
+        run: rustup target add aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
@@ -220,18 +220,18 @@ jobs:
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features desktop -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked --features desktop
       - run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop
-      - name: Cross-compile Intel desktop backend on Apple Silicon
-        if: matrix.os == 'macos-15'
-        run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop --target x86_64-apple-darwin
+      - name: Cross-compile Apple Silicon desktop backend on Intel macOS
+        if: matrix.os == 'macos-15-intel'
+        run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop --target aarch64-apple-darwin
       - name: Verify macOS desktop minimum deployment target
         if: runner.os == 'macOS'
         run: |
           build_info="$(vtool -show-build rust/target/debug/trussium-mcp-sandbox-rs)"
           echo "$build_info"
           echo "$build_info" | grep -E 'minos[[:space:]]+11[.]'
-          intel_build_info="$(vtool -show-build rust/target/x86_64-apple-darwin/debug/trussium-mcp-sandbox-rs)"
-          echo "$intel_build_info"
-          echo "$intel_build_info" | grep -E 'minos[[:space:]]+11[.]'
+          arm_build_info="$(vtool -show-build rust/target/aarch64-apple-darwin/debug/trussium-mcp-sandbox-rs)"
+          echo "$arm_build_info"
+          echo "$arm_build_info" | grep -E 'minos[[:space:]]+11[.]'
 
   quality:
     runs-on: ubuntu-latest
