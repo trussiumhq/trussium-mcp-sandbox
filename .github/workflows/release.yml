@@ -105,15 +105,20 @@ jobs:
           archive="trussium-mcp-sandbox-${BUILD_LABEL}-${{ matrix.asset }}"
           if [[ "${{ runner.os }}" == "Windows" ]]; then
             (cd dist && 7z a "${archive}.zip" trussium-mcp-sandbox-rs.exe)
+            archive_file="${archive}.zip"
           else
             tar -C dist -czf "dist/${archive}.tar.gz" trussium-mcp-sandbox-rs
+            archive_file="${archive}.tar.gz"
           fi
           cd dist
-          if [[ "${{ runner.os }}" == "Windows" ]]; then
-            certutil -hashfile "${archive}.zip" SHA256 | tail -n 1 | tr -d ' ' > "${archive}.sha256"
-          else
-            shasum -a 256 "${archive}.tar.gz" | awk '{print $1}' > "${archive}.sha256"
-          fi
+          python - "$archive_file" "${archive}.sha256" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          archive, checksum = map(Path, sys.argv[1:])
+          checksum.write_text(hashlib.sha256(archive.read_bytes()).hexdigest())
+          PY
       - name: Verify archive layout and checksum
         env:
           BUILD_LABEL: ${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}
