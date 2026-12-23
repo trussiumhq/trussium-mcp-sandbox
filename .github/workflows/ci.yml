@@ -229,9 +229,9 @@ jobs:
           build_info="$(vtool -show-build rust/target/debug/trussium-mcp-sandbox-rs)"
           echo "$build_info"
           echo "$build_info" | grep -E 'minos[[:space:]]+11[.]'
-          intel_build_info="$(vtool -show-build rust/target/x86_64-apple-darwin/debug/trussium-mcp-sandbox-rs)"
-          echo "$intel_build_info"
-          echo "$intel_build_info" | grep -E 'minos[[:space:]]+11[.]'
+          arm_build_info="$(vtool -show-build rust/target/aarch64-apple-darwin/debug/trussium-mcp-sandbox-rs)"
+          echo "$arm_build_info"
+          echo "$arm_build_info" | grep -E 'minos[[:space:]]+11[.]'
 
   quality:
     runs-on: ubuntu-latest
