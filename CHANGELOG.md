@@ -2,6 +2,41 @@
 
 <!-- version list -->
 
+## v0.17.0 (2026-12-23)
+
+### Bug Fixes
+
+- Bind binaries to semantic release tag
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+- Flatten Windows release archive
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+- Generate Windows checksums consistently
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Continuous Integration
+
+- Use stable macOS runner for desktop checks
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Features
+
+- Publish attested Rust Sandbox release binaries
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+### Testing
+
+- Verify Rust release archive contents
+  ([#78](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/78),
+  [`7ab589d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/7ab589dff6220fd3b1d4d502e20a4b58314fca9e))
+
+
 ## v0.16.0 (2026-12-22)
 
 ### Continuous Integration
