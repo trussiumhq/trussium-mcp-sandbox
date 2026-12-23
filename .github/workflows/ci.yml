@@ -16,8 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15-intel, windows-latest]
+        # macOS compilation, tests, and the 11.0 deployment-floor check run in
+        # rust-desktop below, including an Intel cross-compile from Apple Silicon.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # Keep the Rust binary usable on the macOS 11 worker even though the
+      # hosted runner itself is newer. Dependencies still need runtime testing
+      # on the oldest supported macOS release before compatibility is claimed.
+      MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.86.0
@@ -30,6 +37,19 @@ jobs:
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked
       - run: cargo build --manifest-path rust/Cargo.toml --locked
+      - name: Exercise Unix worker installer setup paths
+        if: runner.os != 'Windows'
+        run: bash scripts/test-install-worker.sh
+      - name: Exercise Windows worker installer and service lifecycle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-install-worker.ps1
+      - name: Verify macOS minimum deployment target
+        if: runner.os == 'macOS'
+        run: |
+          build_info="$(vtool -show-build rust/target/debug/trussium-mcp-sandbox-rs)"
+          echo "$build_info"
+          echo "$build_info" | grep -E 'minos[[:space:]]+11[.]'
 
   rust:
     runs-on: ubuntu-latest
@@ -49,7 +69,9 @@ jobs:
         with:
           repository: trussiumhq/trussium-agent-harness
           path: trussium-agent-harness
-          ref: 339814d10fa10c7a28ac54139ca2c629bc36c324
+          # Pin the merged Harness pairing/TLS trust implementation used by
+          # the two-node integration contract.
+          ref: 5aed4f342fe790fcf5a2df199da7358690e59deb
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -94,7 +116,11 @@ jobs:
           node-version: 22
       - name: Install Chromium for the Rust CDP backend
         run: |
-          npm install --no-save playwright@1.56.1
+          for attempt in 1 2 3 4 5; do
+            if npm install --no-save --fetch-retries=5 playwright@1.56.1; then break; fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
           npx playwright install --with-deps chromium
           chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) -perm -u+x -print -quit)"
           test -n "$chrome_path"
@@ -111,19 +137,73 @@ jobs:
           SANDBOX_CHROME_NO_SANDBOX: "1"
         run: python rust/scripts/browser_smoke.py rust/target/debug/trussium-mcp-sandbox-rs
 
+  rust-harness-two-node:
+    name: Rust Sandbox through Harness two-node integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SANDBOX_CHROME_NO_SANDBOX: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.86.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install Chromium for browser integration coverage
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if npm install --no-save --fetch-retries=5 playwright@1.56.1; then break; fi
+            if [[ "$attempt" == 5 ]]; then exit 1; fi
+            sleep $((attempt * 10))
+          done
+          npx playwright install --with-deps chromium
+          chrome_path="$(find "$HOME/.cache/ms-playwright" -type f \
+            \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) \
+            -perm -u+x -print -quit)"
+          test -n "$chrome_path"
+          echo "SANDBOX_CHROME_PATH=$chrome_path" >> "$GITHUB_ENV"
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --features browser
+      - uses: actions/checkout@v7
+        with:
+          repository: trussiumhq/trussium-agent-harness
+          path: trussium-agent-harness
+          ref: 5aed4f342fe790fcf5a2df199da7358690e59deb
+      - name: Install the pinned Harness integration package
+        run: python -m pip install --disable-pip-version-check -e ./trussium-agent-harness python-multipart
+      - name: Exercise Harness two-node approval and fail-closed flows against Rust workers
+        env:
+          TRUSSIUM_SANDBOX_BIN: ${{ github.workspace }}/rust/target/debug/trussium-mcp-sandbox-rs
+          TRUSSIUM_HARNESS_DB: ${{ runner.temp }}/trussium-harness-two-node.sqlite
+        run: python rust/scripts/harness_two_node_discovery_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
+
   rust-desktop:
     name: Rust optional desktop feature (${{ matrix.os }})
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15-intel, windows-latest]
+        # Test natively on Apple Silicon, then cross-compile the Intel target
+        # from the same runner to avoid waiting for a separate Intel pool.
+        os: [ubuntu-24.04, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
+      - name: Install Intel macOS Rust target
+        if: matrix.os == 'macos-15'
+        run: rustup target add x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
@@ -140,6 +220,18 @@ jobs:
       - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets --features desktop -- -D warnings
       - run: cargo test --manifest-path rust/Cargo.toml --locked --features desktop
       - run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop
+      - name: Cross-compile Intel desktop backend on Apple Silicon
+        if: matrix.os == 'macos-15'
+        run: cargo build --manifest-path rust/Cargo.toml --locked --features desktop --target x86_64-apple-darwin
+      - name: Verify macOS desktop minimum deployment target
+        if: runner.os == 'macOS'
+        run: |
+          build_info="$(vtool -show-build rust/target/debug/trussium-mcp-sandbox-rs)"
+          echo "$build_info"
+          echo "$build_info" | grep -E 'minos[[:space:]]+11[.]'
+          intel_build_info="$(vtool -show-build rust/target/x86_64-apple-darwin/debug/trussium-mcp-sandbox-rs)"
+          echo "$intel_build_info"
+          echo "$intel_build_info" | grep -E 'minos[[:space:]]+11[.]'
 
   quality:
     runs-on: ubuntu-latest
@@ -241,7 +333,15 @@ jobs:
           docker build -t ghcr.io/trussiumhq/trussium-mcp-sandbox:latest .
           kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest --name chart-testing
           kubectl create namespace trussium-system
-          kubectl -n trussium-system create secret generic trussium-mcp-sandbox --from-literal=token=ci-test-token
+          kubectl -n trussium-system create secret generic trussium-mcp-sandbox \
+            --from-literal=token=ci-test-token \
+            --from-literal=approval-secret=ci-test-approval-secret-0123456789abcdef0123456789abcdef
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 \
+            -keyout /tmp/sandbox.key -out /tmp/sandbox.crt \
+            -subj '/CN=trussium-mcp-sandbox.trussium-system.svc' \
+            -addext 'subjectAltName=DNS:trussium-mcp-sandbox.trussium-system.svc'
+          kubectl -n trussium-system create secret tls trussium-mcp-sandbox-tls \
+            --cert=/tmp/sandbox.crt --key=/tmp/sandbox.key
           # kind has no default dynamic storage provisioner. Give the smoke
           # test a node-local static volume for the approval replay ledger.
           cat <<'YAML' | kubectl apply -f -

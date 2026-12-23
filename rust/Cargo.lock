@@ -3995,6 +3995,7 @@ dependencies = [
  "image",
  "mdns-sd",
  "reqwest",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",
