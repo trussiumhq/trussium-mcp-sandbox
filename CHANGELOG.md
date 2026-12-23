@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.18.1 (2026-12-23)
+
+### Bug Fixes
+
+- Specify repository for release uploads
+  ([#81](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/81),
+  [`a617e12`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/a617e129718a0e9df0ddbc7ead2d85f8937d168d))
+
+
 ## v0.18.0 (2026-12-23)
 
 ### Features
