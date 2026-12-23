@@ -163,8 +163,8 @@ effective permissions from the running node after it reconnects.
 The macOS compatibility target is the full range from macOS 11.0 through every
 later supported macOS release, including macOS 11, 12, 13, 14, 15, and newer
 versions. This covers Intel (`x86_64`) and Apple Silicon (`arm64`) on releases
-that support each architecture. CI builds
-on macOS 15 Intel and Apple Silicon runners, sets
+that support each architecture. CI builds on Apple Silicon macOS 15, cross-
+compiles the Intel target, sets
 `MACOSX_DEPLOYMENT_TARGET=11.0`, and checks the produced binary's minimum OS
 metadata. The release workflow also installs each architecture's `.pkg` on its
 macOS 15 runner and checks that the per-user LaunchAgent starts and passes the

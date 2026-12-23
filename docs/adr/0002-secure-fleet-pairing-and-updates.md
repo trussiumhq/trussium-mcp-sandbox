@@ -44,8 +44,10 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   They do not yet implement Harness-driven downloads, update policy/progress,
-  authenticated version confirmation, or LAN relay. The release workflow also
-  requires the repository signing secret before it can publish update assets.
+  authenticated version confirmation, or LAN relay. The repository signing
+  secret is configured and the key pair was validated; a tagged release and
+  end-to-end consumer verification are still required before signed update
+  publication is considered validated.
 - macOS compatibility targets the full range from 11.0 through every later
   supported macOS release, on Intel and Apple Silicon where the OS supports
   that architecture. Packages use a minimum deployment target of 11.0. This
