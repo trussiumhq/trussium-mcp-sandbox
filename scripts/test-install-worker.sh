@@ -65,7 +65,7 @@ for platform in Darwin Linux; do
   test -f "$env_file"
   test -x "$home/.local/share/trussium-mcp-sandbox/run-update-job.sh"
   test -x "$home/.local/share/trussium-mcp-sandbox/manage-worker.sh"
-  test "$(stat -f %Lp "$env_file" 2>/dev/null || stat -c %a "$env_file")" = 600
+  test "$(stat -c %a "$env_file" 2>/dev/null || stat -f %Lp "$env_file")" = 600
   grep -Eq '^SANDBOX_NODE_ID=worker-' "$env_file"
   grep -Eq '^SANDBOX_NODE_TOKEN=[0-9a-f]{64}$' "$env_file"
   grep -Eq '^SANDBOX_FLEET_APPROVAL_SECRET=[0-9a-f]{64}$' "$env_file"
