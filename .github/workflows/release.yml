@@ -71,21 +71,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.release.outputs.tag || github.sha }}
-      - uses: dtolnay/rust-toolchain@1.86.0
+      - uses: dtolnay/rust-toolchain@1.88.0
         with:
           targets: ${{ matrix.target == 'universal-apple-darwin' && 'x86_64-apple-darwin,aarch64-apple-darwin' || matrix.target }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Install Linux desktop automation build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxdo-dev libxcb1-dev libxrandr-dev libdbus-1-dev \
+            libpipewire-0.3-dev libwayland-dev libgbm-dev libdrm-dev \
+            libegl1-mesa-dev libclang-dev pkg-config
       - name: Build Rust Sandbox (Linux and Windows)
         if: matrix.target != 'universal-apple-darwin'
-        run: cargo build --manifest-path rust/Cargo.toml --locked --release --target ${{ matrix.target }}
+        run: cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target ${{ matrix.target }}
       - name: Build universal Rust Sandbox (macOS)
         if: matrix.target == 'universal-apple-darwin'
         shell: bash
         run: |
-          cargo build --manifest-path rust/Cargo.toml --locked --release --target x86_64-apple-darwin
-          cargo build --manifest-path rust/Cargo.toml --locked --release --target aarch64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target x86_64-apple-darwin
+          cargo build --manifest-path rust/Cargo.toml --locked --release --features browser,desktop --target aarch64-apple-darwin
           mkdir -p dist
           lipo -create \
             rust/target/x86_64-apple-darwin/release/trussium-mcp-sandbox-rs \
@@ -178,6 +186,29 @@ jobs:
         run: |
           cd dist
           sha256sum trussium-mcp-sandbox-*.tar.gz trussium-mcp-sandbox-*.zip > SHA256SUMS
+      - name: Publish provenance bundle sidecars
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          for archive in dist/trussium-mcp-sandbox-*.tar.gz dist/trussium-mcp-sandbox-*.zip; do
+            bundle_dir="$(mktemp -d)"
+            (
+              cd "$bundle_dir"
+              gh attestation download "$GITHUB_WORKSPACE/$archive" \
+                --repo trussiumhq/trussium-mcp-sandbox \
+                --predicate-type https://slsa.dev/provenance/v1
+            )
+            bundles=("$bundle_dir"/*.jsonl)
+            if [[ ${#bundles[@]} -eq 0 ]]; then
+              echo "No provenance bundle was downloaded for $archive" >&2
+              exit 1
+            fi
+            cat "${bundles[@]}" > "${archive}.sigstore.jsonl"
+            test -s "${archive}.sigstore.jsonl"
+            rm -rf "$bundle_dir"
+          done
       - name: Publish Rust release assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
