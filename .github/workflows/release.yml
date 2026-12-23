@@ -20,7 +20,7 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.release_tag.outputs.tag }}
+      tag: ${{ steps.semantic_release.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -31,20 +31,16 @@ jobs:
           python-version: "3.12"
       - run: uv sync
       - name: Create tag and GitHub release
+        id: semantic_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: uv run semantic-release version
-      - name: Detect release created for this commit
-        id: release_tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_STARTED_AT: ${{ github.run_started_at }}
         run: |
-          release="$(gh release list --limit 1 --json tagName,publishedAt)"
-          published_at="$(jq -r '.[0].publishedAt // empty' <<<"$release")"
+          output="$(uv run semantic-release version 2>&1)"
+          printf '%s\n' "$output"
+          version="$(sed -n 's/^The next version is: \([^! ]*\).*/\1/p' <<<"$output" | tail -n 1)"
           tag=""
-          if [[ -n "$published_at" && ( "$published_at" > "$RUN_STARTED_AT" || "$published_at" == "$RUN_STARTED_AT" ) ]]; then
-            tag="$(jq -r '.[0].tagName // empty' <<<"$release")"
+          if [[ -n "$version" ]]; then
+            tag="v${version}"
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
