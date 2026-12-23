@@ -2,6 +2,73 @@
 
 <!-- version list -->
 
+## v0.19.0 (2026-12-23)
+
+### Bug Fixes
+
+- Address fleet CI platform failures
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Check worker credential permissions portably
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Diff untracked files on Windows
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Make installer smoke portable across CI hosts
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Normalize Windows paths for Git review
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+### Continuous Integration
+
+- Consolidate macOS verification on Apple Silicon
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Cross-compile Intel macOS assets on Apple Silicon
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Pin current Harness contract and refresh fleet docs
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Run macOS release builds on macOS 15 Intel
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+### Features
+
+- Expose authenticated hosted workspace review
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Secure and simplify fleet worker setup
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+### Testing
+
+- Model PowerShell task trigger switches
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Model scheduled tasks across installer scripts
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+- Report hosted Git review failures
+  ([#83](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/83),
+  [`4c53db1`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/4c53db1451b0925f91a7bd2c6495d214b7128eb9))
+
+
 ## v0.18.1 (2026-12-23)
 
 ### Bug Fixes
