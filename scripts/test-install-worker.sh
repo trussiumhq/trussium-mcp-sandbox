@@ -38,7 +38,7 @@ printf '#!/bin/sh\nprintf "%%s" "$TEST_PLATFORM"\n' > "$tmp/fakebin/uname"
 printf '#!/bin/sh\nprintf "worker-test"\n' > "$tmp/fakebin/hostname"
 cat > "$tmp/fakebin/launchctl" <<'LAUNCHCTL'
 #!/bin/sh
-if [[ "$1" == list ]]; then printf '123 0 com.trussium.mcp-sandbox\n'; fi
+if [ "${1:-}" = list ]; then printf '123 0 com.trussium.mcp-sandbox\n'; fi
 exit 0
 LAUNCHCTL
 printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/systemctl"
