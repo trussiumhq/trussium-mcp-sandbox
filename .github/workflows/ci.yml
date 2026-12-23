@@ -56,9 +56,12 @@ jobs:
         run: |
           cargo build --manifest-path rust/Cargo.toml --locked --release --features desktop
           $package = Join-Path $env:RUNNER_TEMP 'trussium-mcp-sandbox-ci.msi'
+          $testPublicKey = Join-Path $env:RUNNER_TEMP 'update-public-key.txt'
+          $publicKeyText = [Convert]::ToBase64String([byte[]](0..31)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+          Set-Content -LiteralPath $testPublicKey -Value $publicKeyText -NoNewline
           ./packaging/windows/build-msi.ps1 `
             -Binary 'rust\target\release\trussium-mcp-sandbox-rs.exe' `
-            -UpdatePublicKey 'update-public-key.txt' `
+            -UpdatePublicKey $testPublicKey `
             -Version '0.0.1' -Output $package
           $install = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/i', $package, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
