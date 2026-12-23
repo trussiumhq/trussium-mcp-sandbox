@@ -44,10 +44,10 @@ LAUNCHCTL
 printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/systemctl"
 cat > "$tmp/fakebin/curl" <<'CURL'
 #!/bin/sh
-if [[ "${TEST_HEALTH_FAILURE:-}" == 1 ]]; then exit 22; fi
+if [ "${TEST_HEALTH_FAILURE:-}" = 1 ]; then exit 22; fi
 node_id="${SANDBOX_NODE_ID:-unknown}"
 version=1.2.3
-if [[ "${TEST_HEALTH_MISMATCH:-}" == 1 ]]; then node_id=other-node; version=1.2.2; fi
+if [ "${TEST_HEALTH_MISMATCH:-}" = 1 ]; then node_id=other-node; version=1.2.2; fi
 printf '{"node_id":"%s","version":"%s"}\\n' "$node_id" "$version"
 exit 0
 CURL

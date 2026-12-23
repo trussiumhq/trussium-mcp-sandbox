@@ -165,12 +165,12 @@ jobs:
           path: trussium-agent-harness
           ref: 339814d10fa10c7a28ac54139ca2c629bc36c324
       - name: Install the pinned Harness integration package
-        run: python -m pip install --disable-pip-version-check -e ./trussium-agent-harness python-multipart pytest
+        run: python -m pip install --disable-pip-version-check -e ./trussium-agent-harness python-multipart
       - name: Exercise Harness two-node approval and fail-closed flows against Rust workers
         env:
           TRUSSIUM_SANDBOX_BIN: ${{ github.workspace }}/rust/target/debug/trussium-mcp-sandbox-rs
           TRUSSIUM_HARNESS_DB: ${{ runner.temp }}/trussium-harness-two-node.sqlite
-        run: python -m pytest trussium-agent-harness/tests/integration/test_two_node_fleet.py -q
+        run: python rust/scripts/harness_two_node_discovery_smoke.py rust/target/debug/trussium-mcp-sandbox-rs trussium-agent-harness/src
 
   rust-desktop:
     name: Rust optional desktop feature (${{ matrix.os }})

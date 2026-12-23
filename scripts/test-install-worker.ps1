@@ -10,6 +10,7 @@ $release = Join-Path $temp "release"
 New-Item -ItemType Directory -Force $release | Out-Null
 Copy-Item (Join-Path $repo "scripts/install-worker.ps1") $release
 Copy-Item (Join-Path $repo "scripts/manage-worker.ps1") $release
+Copy-Item (Join-Path $repo "scripts/run-update-job.ps1") $release
 $builtBinary = Join-Path $repo "rust/target/debug/trussium-mcp-sandbox-rs.exe"
 $hasPairCode = Test-Path $builtBinary
 if ($hasPairCode) {
