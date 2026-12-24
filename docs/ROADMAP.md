@@ -24,9 +24,13 @@ or physical LAN setup has been tested.
   Their CI passed, including Linux/Windows desktop bundles, macOS PKG
   validation, and CPU/Rust two-node fleet integration. This is CI evidence;
   it does not replace testing on separate physical computers.
-- The Sandbox `v0.19.3` release publishes signed worker update assets. The
-  Harness has manual update/status and relay flows, but an installed packaged
-  worker has not yet completed an update and forced rollback as a release test.
+- Sandbox release `v0.19.4` publishes signed worker update assets. In release
+  workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556),
+  the Linux, Windows, macOS 11+ Intel, and macOS 11+ arm64 release jobs passed;
+  the Intel and arm64 macOS package install/smoke checks passed on macOS 15 CI.
+  The universal macOS binary archive job was still running at the last check.
+  This verifies CI packaging, not installed-worker update/rollback on a physical
+  host or runtime compatibility on macOS 11.7.4.
 
 ## Next milestones
 
@@ -45,10 +49,12 @@ or physical LAN setup has been tested.
    packaged worker. The Rust worker drains in-flight MCP tool calls before
    accepting an update restart and rejects new calls after restart is queued
    ([issue #92](https://github.com/trussiumhq/trussium-mcp-sandbox/issues/92));
-   focused tests cover both behaviors. Verify activation, authenticated
-   version confirmation, health-check failure, and rollback on a packaged
-   worker. Add configurable automatic and maintenance-window policies only
-   with explicit safeguards against updating during active work.
+   focused tests cover both behaviors and passed in post-merge run
+   [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725).
+   The worker currently reports a manual-only update policy. Verify activation,
+   authenticated version confirmation, health-check failure, and rollback on an
+   installed packaged worker; add configurable automatic and maintenance-window
+   policies only with safeguards against updating during active work.
 4. **Offline relay validation:** test Harness relay of signed update bytes on
    a trusted LAN without an internet gateway. Verify the worker enforces the
    same signature, target, version, size, and digest checks regardless of
@@ -62,12 +68,12 @@ or physical LAN setup has been tested.
    and Apple Silicon where the OS release supports that hardware. Build on both
    Apple Silicon CI runners, cross-compiling the Intel architecture. The core
    release binary passes a Harness MCP smoke on macOS 15.8.1 Intel. The release
-   workflow now installs each architecture's package and checks its service
-   health on the matching macOS 15 runner; obtain a passing package-test Actions
-   run before treating that as evidence. Test the packaged installer and service on macOS
-   11.7.4 before calling the full package range runtime-validated. PR #339's
-   macOS PKG validation passed on CI, but that does not establish 11.7.4
-   compatibility. Also verify each optional browser and desktop feature on the
+   workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
+   passed macOS Intel and arm64 package install/service smoke checks on macOS 15
+   CI. Test the packaged installer and service on macOS 11.7.4 before calling
+   the full package range runtime-validated. These macOS 15 package checks do
+   not establish 11.7.4 compatibility. Also verify each optional browser and
+   desktop feature on the
    OS versions it claims to support.
 7. **Documentation/release gate:** keep README, fleet setup, Harness CLI/UI
    docs, ADRs, release notes, and downloads aligned with tested behavior. Run
@@ -80,15 +86,14 @@ supported macOS release, not only the versions named in this document. This
 includes macOS 11, 12, 13, 14, 15, and newer releases. Support applies to Intel
 and Apple Silicon where each macOS release supports that hardware. Release builds set a macOS 11.0
 deployment target and CI checks the resulting binary metadata on Apple Silicon
-macOS 15, including a cross-compiled Intel artifact. The release workflow
-includes package install and service-health smokes for both architectures on
-Apple Silicon macOS 15, pending a successful package-test Actions run. The
+macOS 15, including a cross-compiled Intel artifact. Release workflow [#81]
+passed Intel and arm64 package install/service smoke checks on macOS 15 CI; the
+universal macOS binary archive job was still running at the last check. The
 core binary also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
 packaged service is run on macOS 11.7.4, report full package compatibility as
 unverified. Keep Intel (`x86_64`) and Apple Silicon (`arm64`) package and test
-results separate. The currently verified CI evidence includes macOS 15 package
-validation in Harness PR #339; actual macOS 11.7.4 PKG and service behavior
-remains unverified.
+results separate. Actual macOS 11.7.4 PKG and service behavior remains
+unverified.
 
 ## Follow-up tracking
 
