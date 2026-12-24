@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v0.19.4 (2026-12-24)
+
+### Bug Fixes
+
+- Drain active calls before worker updates
+  ([`f1f68a5`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/f1f68a5c49700addce579882435afd96308d7894))
+
+### Documentation
+
+- Track issue 342 release validation
+  ([#90](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/90),
+  [`c07a02a`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/c07a02ac64c7a5dd458cbd88a02614c8f516f423))
+
+
 ## v0.19.3 (2026-12-24)
 
 ### Bug Fixes
