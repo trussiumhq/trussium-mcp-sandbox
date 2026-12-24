@@ -72,8 +72,10 @@ or physical LAN setup has been tested.
    Apple Silicon CI runners, cross-compiling the Intel architecture. The core
    release binary passes a Harness MCP smoke on macOS 15.8.1 Intel. The release
    workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
-   passed macOS Intel and arm64 package install/service smoke checks on macOS 15
-   CI. Test the packaged installer and service on macOS 11.7.4 before calling
+   passed the Intel package install/service-health smoke and arm64 package
+   install/architecture checks on macOS 15 CI. The arm64 service-health check
+   was skipped because its runner was x86_64. Test the packaged installer and
+   service on macOS 11.7.4 before calling
    the full package range runtime-validated. These macOS 15 package checks do
    not establish 11.7.4 compatibility. Also verify each optional browser and
    desktop feature on the
