@@ -58,11 +58,15 @@ or physical LAN setup has been tested.
    staged-file rollback. The Linux/macOS installer smoke uses a fake worker to
    exercise update success plus health/version-mismatch rollback; the Windows
    installer smoke does not run an update. These do not replace an installed
-   release-worker update/rollback test. The worker currently reports a
-   manual-only update policy. Verify activation,
-   authenticated version confirmation, health-check failure, and rollback on an
-   installed packaged worker; add configurable automatic and maintenance-window
-   policies only with safeguards against updating during active work.
+   release-worker update/rollback test. The worker exposes a manual-only update capability. Harness PR
+   [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
+   per-worker automatic and maintenance-window policies while retaining the
+   worker's signed verification and active-call drain. Its latest-head CPU/Python
+   and Rust two-node integration checks passed; general CI and desktop validation
+   remain pending, so released Harness behavior remains manual-only until PR #347
+   passes and merges. Verify activation, authenticated version confirmation,
+   health-check failure, and rollback on an installed packaged worker; retain
+   safeguards against updating during active work.
 4. **Offline relay validation:** test Harness relay of signed update bytes on
    a trusted LAN without an internet gateway. Verify the worker enforces the
    same signature, target, version, size, and digest checks regardless of
