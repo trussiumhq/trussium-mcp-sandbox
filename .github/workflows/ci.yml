@@ -27,6 +27,13 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      - name: Install Windows installer test signing dependency
+        if: runner.os == 'Windows'
+        run: python -m pip install --disable-pip-version-check cryptography
       - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
