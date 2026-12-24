@@ -12,12 +12,15 @@ Copy-Item (Join-Path $repo "scripts/install-worker.ps1") $release
 Copy-Item (Join-Path $repo "scripts/manage-worker.ps1") $release
 Copy-Item (Join-Path $repo "scripts/run-update-job.ps1") $release
 $builtBinary = Join-Path $repo "rust/target/debug/trussium-mcp-sandbox-rs.exe"
-$hasPairCode = Test-Path $builtBinary
-if ($hasPairCode) {
-  Copy-Item $builtBinary (Join-Path $release "trussium-mcp-sandbox-rs.exe")
-} else {
-  Set-Content -Path (Join-Path $release "trussium-mcp-sandbox-rs.exe") -Value "test binary"
-}
+if (-not (Test-Path -LiteralPath $builtBinary -PathType Leaf)) { throw "Build the Rust worker before running the installer smoke test." }
+Copy-Item $builtBinary (Join-Path $release "trussium-mcp-sandbox-rs.exe")
+$signingKeyFile = Join-Path $temp "test-update-signing-key.pem"
+python -c "from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; k=Ed25519PrivateKey.generate(); print(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(), end='')" | Set-Content -NoNewline -LiteralPath $signingKeyFile
+if ($LASTEXITCODE -ne 0) { throw "Could not create a temporary update signing key." }
+$env:TRUSSIUM_UPDATE_SIGNING_KEY_PEM = Get-Content -Raw -LiteralPath $signingKeyFile
+python (Join-Path $repo "scripts/sign-update.py") --artifact $builtBinary --version 999.0.0 --target windows-x86_64 --manifest (Join-Path $release "update-manifest.json") --public-key (Join-Path $release "update-public-key.txt")
+if ($LASTEXITCODE -ne 0) { throw "Could not create a signed installer fixture." }
+Remove-Item Env:TRUSSIUM_UPDATE_SIGNING_KEY_PEM -ErrorAction SilentlyContinue
 $global:TrussiumInstallerTestTasks = @{}
 $script:promptCount = 0
 $script:workspacePromptCount = 0
