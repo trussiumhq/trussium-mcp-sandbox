@@ -47,11 +47,16 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   Harness manual update/status and signed artifact relay flows are implemented.
-  Sandbox release `v0.19.3` publishes signed worker assets, and the Harness
-  bundle, pairing, routing, and two-node fleet checks passed in PRs #339 and
-  #341. A packaged worker has not yet completed an end-to-end signed update
-  followed by forced rollback in release validation. Automatic/maintenance
-  update policy and update-during-active-work safeguards remain follow-up work.
+  Sandbox release `v0.19.4` publishes signed worker assets. Release workflow
+  [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
+  passed Linux, Windows, macOS Intel, and macOS arm64 release jobs; macOS
+  package install/service smokes passed on macOS 15 CI. Sandbox post-merge run
+  [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
+  passed all 10 jobs, including two-node Harness dispatch and optional desktop
+  checks. A packaged worker has not yet completed an end-to-end update followed
+  by forced rollback. Update policy remains manual; automatic/maintenance
+  windows are not implemented. Do not call worker updates release-validated
+  until installed-package update and rollback checks pass.
   Do not call worker updates release-validated until installed-package update
   and rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later
