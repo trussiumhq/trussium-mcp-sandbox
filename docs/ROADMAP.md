@@ -54,7 +54,12 @@ or physical LAN setup has been tested.
    ([issue #92](https://github.com/trussiumhq/trussium-mcp-sandbox/issues/92));
    focused tests cover both behaviors and passed in post-merge run
    [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725).
-   The worker currently reports a manual-only update policy. Verify activation,
+   Rust tests passed for signature/tamper/target/version/size/digest checks and
+   staged-file rollback. The Linux/macOS installer smoke uses a fake worker to
+   exercise update success plus health/version-mismatch rollback; the Windows
+   installer smoke does not run an update. These do not replace an installed
+   release-worker update/rollback test. The worker currently reports a
+   manual-only update policy. Verify activation,
    authenticated version confirmation, health-check failure, and rollback on an
    installed packaged worker; add configurable automatic and maintenance-window
    policies only with safeguards against updating during active work.
