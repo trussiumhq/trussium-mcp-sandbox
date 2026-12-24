@@ -179,7 +179,13 @@ pub fn verify_update_file(
     expected_target: &str,
     artifact_path: &Path,
 ) -> Result<VerifiedUpdate, String> {
-    verify_artifact_file(envelope_bytes, public_key, Some(current_version), expected_target, artifact_path)
+    verify_artifact_file(
+        envelope_bytes,
+        public_key,
+        Some(current_version),
+        expected_target,
+        artifact_path,
+    )
 }
 
 /// Verify a signed release artifact for first installation. Unlike an upgrade,
@@ -190,7 +196,13 @@ pub fn verify_install_file(
     expected_target: &str,
     artifact_path: &Path,
 ) -> Result<VerifiedUpdate, String> {
-    verify_artifact_file(envelope_bytes, public_key, None, expected_target, artifact_path)
+    verify_artifact_file(
+        envelope_bytes,
+        public_key,
+        None,
+        expected_target,
+        artifact_path,
+    )
 }
 
 fn verify_artifact_file(
@@ -572,7 +584,9 @@ mod tests {
 
         let verified = verify_install_file(&envelope, &key, "test-target", &artifact_path).unwrap();
         assert_eq!(verified.manifest().version, "1.0.0");
-        assert!(verify_update_file(&envelope, &key, "1.0.0", "test-target", &artifact_path).is_err());
+        assert!(
+            verify_update_file(&envelope, &key, "1.0.0", "test-target", &artifact_path).is_err()
+        );
 
         fs::write(&artifact_path, b"tampered-release").unwrap();
         assert!(verify_install_file(&envelope, &key, "test-target", &artifact_path).is_err());
