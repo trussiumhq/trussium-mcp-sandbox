@@ -2,6 +2,25 @@
 
 <!-- version list -->
 
+## v0.19.2 (2026-12-24)
+
+### Bug Fixes
+
+- Split Windows MSI files into valid components
+  ([#87](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/87),
+  [`e90ab9d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/e90ab9da71efeefd8610000f67c8fdbb3d414598))
+
+### Continuous Integration
+
+- Supply test key for Windows MSI validation
+  ([#87](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/87),
+  [`e90ab9d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/e90ab9da71efeefd8610000f67c8fdbb3d414598))
+
+- Validate Windows MSI packaging on pull requests
+  ([#87](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/87),
+  [`e90ab9d`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/e90ab9da71efeefd8610000f67c8fdbb3d414598))
+
+
 ## v0.19.1 (2026-12-23)
 
 ### Bug Fixes
