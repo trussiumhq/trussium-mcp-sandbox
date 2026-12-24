@@ -173,7 +173,7 @@ jobs:
           $install = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/i', (Resolve-Path $package).Path, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
           $root = Join-Path $env:ProgramFiles 'Trussium\McpSandbox'
-          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt')) {
+          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt', 'update-manifest.json')) {
             if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "MSI did not install $file." }
           }
           $remove = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/x', (Resolve-Path $package).Path, '/qn', '/norestart')
