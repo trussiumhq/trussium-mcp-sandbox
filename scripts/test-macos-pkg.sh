@@ -6,8 +6,9 @@ if [[ "$(uname -s)" != Darwin ]]; then
   exit 2
 fi
 pkg_path="${1:-}"
+expected_target="${2:-}"
 if [[ -z "$pkg_path" || ! -f "$pkg_path" ]]; then
-  echo "Usage: $0 path/to/trussium-mcp-sandbox.pkg" >&2
+  echo "Usage: $0 path/to/trussium-mcp-sandbox.pkg [x86_64-apple-darwin|aarch64-apple-darwin]" >&2
   exit 2
 fi
 
@@ -40,6 +41,40 @@ test -f "$agent"
 test -f "$support/node.env"
 test "$(/usr/bin/stat -f '%Lp' "$support/node.env")" = 600
 /bin/launchctl print "gui/$uid/$label" >/dev/null
+
+host_arch="$(/usr/bin/uname -m)"
+binary_info="$(/usr/bin/file "$local_binary")"
+case "$expected_target" in
+  x86_64-apple-darwin)
+    expected_pattern='x86_64'
+    expected_arch='x86_64'
+    ;;
+  aarch64-apple-darwin)
+    expected_pattern='arm64|aarch64'
+    expected_arch='arm64'
+    ;;
+  '')
+    expected_pattern=''
+    expected_arch='the package architecture'
+    ;;
+  *)
+    echo "Unsupported macOS package target: $expected_target" >&2
+    exit 2
+    ;;
+esac
+if [[ -n "$expected_pattern" ]] && ! /usr/bin/grep -Eq "$expected_pattern" <<<"$binary_info"; then
+  echo "Package architecture does not match $expected_target: $binary_info" >&2
+  exit 1
+fi
+
+host_matches=false
+case "$host_arch:$expected_arch" in
+  x86_64:x86_64|arm64:arm64|aarch64:arm64) host_matches=true ;;
+esac
+if [[ "$host_matches" != true ]]; then
+  echo "macOS package installation, LaunchAgent setup, permissions, and $expected_arch binary architecture passed. Skipping service health check because runner architecture is $host_arch."
+  exit 0
+fi
 
 ready=false
 for _ in $(/usr/bin/jot 30); do

@@ -216,7 +216,8 @@ jobs:
         shell: bash
         run: |
           bash scripts/test-macos-pkg.sh \
-            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg"
+            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" \
+            "${{ matrix.target }}"
       - name: Upload archive to release
         uses: softprops/action-gh-release@v2
         with:
