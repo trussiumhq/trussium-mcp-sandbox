@@ -55,7 +55,11 @@ discovery or a downloaded artifact as trustworthy.
   skipped. Sandbox post-merge run
   [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
   passed all 10 jobs, including two-node Harness dispatch and optional desktop
-  checks. A packaged worker has not yet completed an end-to-end update followed
+  checks. Rust tests cover signature/tamper/target/version/size/digest checks
+  and staged-file rollback. The Linux/macOS installer smoke uses a fake worker
+  for update success and health/version-mismatch rollback; the Windows
+  installer smoke does not run an update. A packaged release worker has not yet
+  completed an end-to-end update followed
   by forced rollback. Update policy remains manual; automatic/maintenance
   windows are not implemented. Do not call worker updates release-validated
   until installed-package update and rollback checks pass.
