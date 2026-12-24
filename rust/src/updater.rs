@@ -115,12 +115,14 @@ pub fn verify_update(
     if !safe_artifact_name(&manifest.artifact_name) {
         return Err("update artifact name is invalid".into());
     }
-    let current = StableVersion::parse(current_version)
-        .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
     let offered = StableVersion::parse(&manifest.version)
         .ok_or_else(|| "update version is not a stable x.y.z version".to_owned())?;
-    if offered.cmp(&current) != Ordering::Greater {
-        return Err("update version must be newer than the installed worker".into());
+    if let Some(current_version) = current_version {
+        let current = StableVersion::parse(current_version)
+            .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
+        if offered.cmp(&current) != Ordering::Greater {
+            return Err("update version must be newer than the installed worker".into());
+        }
     }
     if manifest.size != artifact.len() as u64 {
         return Err("update artifact size does not match signed manifest".into());
@@ -177,6 +179,27 @@ pub fn verify_update_file(
     expected_target: &str,
     artifact_path: &Path,
 ) -> Result<VerifiedUpdate, String> {
+    verify_artifact_file(envelope_bytes, public_key, Some(current_version), expected_target, artifact_path)
+}
+
+/// Verify a signed release artifact for first installation. Unlike an upgrade,
+/// the artifact need not be newer than an already installed version.
+pub fn verify_install_file(
+    envelope_bytes: &[u8],
+    public_key: &[u8],
+    expected_target: &str,
+    artifact_path: &Path,
+) -> Result<VerifiedUpdate, String> {
+    verify_artifact_file(envelope_bytes, public_key, None, expected_target, artifact_path)
+}
+
+fn verify_artifact_file(
+    envelope_bytes: &[u8],
+    public_key: &[u8],
+    current_version: Option<&str>,
+    expected_target: &str,
+    artifact_path: &Path,
+) -> Result<VerifiedUpdate, String> {
     if public_key.len() != 32 {
         return Err("update public key must be exactly 32 bytes".into());
     }
@@ -224,7 +247,7 @@ pub fn verify_update_file(
 
 fn validate_manifest_metadata(
     manifest: &UpdateManifest,
-    current_version: &str,
+    current_version: Option<&str>,
     expected_target: &str,
     artifact_len: u64,
 ) -> Result<(), String> {
