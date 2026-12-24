@@ -2,18 +2,19 @@
 set -euo pipefail
 
 usage() {
-  echo "Usage: $0 BINARY UPDATE_PUBLIC_KEY VERSION ARCH OUTPUT.deb" >&2
+  echo "Usage: $0 BINARY UPDATE_MANIFEST UPDATE_PUBLIC_KEY VERSION ARCH OUTPUT.deb" >&2
   echo "ARCH is amd64 or arm64." >&2
 }
-if [[ $# -ne 5 ]]; then usage; exit 2; fi
+if [[ $# -ne 6 ]]; then usage; exit 2; fi
 
 binary="$1"
-public_key_file="$2"
-version="${3#v}"
-arch="$4"
-output="$5"
+manifest_file="$2"
+public_key_file="$3"
+version="${4#v}"
+arch="$5"
+output="$6"
 repo_root="$(cd "$(dirname "$0")/../.." && pwd -P)"
-for required in "$binary" "$public_key_file" "$repo_root/scripts/install-worker.sh" \
+for required in "$binary" "$manifest_file" "$public_key_file" "$repo_root/scripts/install-worker.sh" \
   "$repo_root/scripts/manage-worker.sh" "$repo_root/scripts/run-update-job.sh"; do
   [[ -f "$required" ]] || { echo "Missing package input: $required" >&2; exit 2; }
 done
@@ -36,6 +37,7 @@ install -m 755 "$binary" "$root/usr/lib/trussium-mcp-sandbox/trussium-mcp-sandbo
 install -m 755 "$repo_root/scripts/install-worker.sh" "$repo_root/scripts/manage-worker.sh" \
   "$repo_root/scripts/run-update-job.sh" "$root/usr/lib/trussium-mcp-sandbox/"
 install -m 644 "$public_key_file" "$root/usr/lib/trussium-mcp-sandbox/update-public-key.txt"
+install -m 644 "$manifest_file" "$root/usr/lib/trussium-mcp-sandbox/update-manifest.json"
 install -m 755 "$repo_root/packaging/linux/trussium-mcp-sandbox-install" \
   "$repo_root/packaging/linux/trussium-mcp-sandbox-manage" "$root/usr/bin/"
 if [[ -f "$repo_root/README.md" ]]; then install -m 644 "$repo_root/README.md" "$root/usr/share/doc/trussium-mcp-sandbox/"; fi
