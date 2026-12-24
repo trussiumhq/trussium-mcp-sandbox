@@ -27,8 +27,8 @@ or physical LAN setup has been tested.
 - Sandbox release `v0.19.4` publishes signed worker update assets. In release
   workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556),
   the Linux, Windows, macOS 11+ Intel, and macOS 11+ arm64 release jobs passed;
-  the Intel and arm64 macOS package install/smoke checks passed on macOS 15 CI.
-  The universal macOS binary archive job was still running at the last check.
+  the Intel and arm64 macOS package install/smoke checks passed on macOS 15 CI,
+  and the universal macOS binary archive job also completed successfully.
   This verifies CI packaging, not installed-worker update/rollback on a physical
   host or runtime compatibility on macOS 11.7.4.
 
@@ -87,9 +87,9 @@ includes macOS 11, 12, 13, 14, 15, and newer releases. Support applies to Intel
 and Apple Silicon where each macOS release supports that hardware. Release builds set a macOS 11.0
 deployment target and CI checks the resulting binary metadata on Apple Silicon
 macOS 15, including a cross-compiled Intel artifact. Release workflow [#81]
-passed Intel and arm64 package install/service smoke checks on macOS 15 CI; the
-universal macOS binary archive job was still running at the last check. The
-core binary also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
+completed successfully, including Intel and arm64 package install/service
+smokes on macOS 15 CI and the universal macOS binary archive. The core binary
+also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
 packaged service is run on macOS 11.7.4, report full package compatibility as
 unverified. Keep Intel (`x86_64`) and Apple Silicon (`arm64`) package and test
 results separate. Actual macOS 11.7.4 PKG and service behavior remains
