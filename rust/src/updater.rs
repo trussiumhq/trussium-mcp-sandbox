@@ -563,6 +563,23 @@ mod tests {
     }
 
     #[test]
+    fn first_install_verification_accepts_signed_release_without_upgrade_comparison() {
+        let directory = tempdir().unwrap();
+        let artifact_path = directory.path().join("worker.bin");
+        let artifact = b"worker-release";
+        let (envelope, key) = signed_manifest("1.0.0", "test-target", artifact);
+        fs::write(&artifact_path, artifact).unwrap();
+
+        let verified = verify_install_file(&envelope, &key, "test-target", &artifact_path).unwrap();
+        assert_eq!(verified.manifest().version, "1.0.0");
+        assert!(verify_update_file(&envelope, &key, "1.0.0", "test-target", &artifact_path).is_err());
+
+        fs::write(&artifact_path, b"tampered-release").unwrap();
+        assert!(verify_install_file(&envelope, &key, "test-target", &artifact_path).is_err());
+        assert!(verify_install_file(&envelope, &key, "other-target", &artifact_path).is_err());
+    }
+
+    #[test]
     fn configured_key_rejects_missing_or_malformed_values() {
         assert!(
             decode_configured_public_key(None)
