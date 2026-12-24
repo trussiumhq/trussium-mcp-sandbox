@@ -35,7 +35,10 @@ or physical LAN setup has been tested.
    nodes. Preserve system CA and hostname validation. Do not silently accept
    self-signed certificates or fall back to HTTP for pairing.
 3. **Worker updates:** expose update policy, version, and progress in the
-   Harness; add authenticated post-restart version confirmation.
+   Harness; add authenticated post-restart version confirmation. The Rust
+   worker now drains active MCP tool calls before accepting an update restart
+   and rejects new calls once restart is queued ([issue #92](https://github.com/trussiumhq/trussium-mcp-sandbox/issues/92)).
+   Focused tests cover both behaviors; CI validation is pending.
 4. **Offline relay:** let the Harness relay verified update bytes across the
    trusted LAN when a worker cannot reach the internet. The worker must verify
    the same signature and manifest.

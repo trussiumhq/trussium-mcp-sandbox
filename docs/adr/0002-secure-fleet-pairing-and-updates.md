@@ -27,7 +27,10 @@ discovery or a downloaded artifact as trustworthy.
 - Worker update packages are verified against a signed manifest and a
   configured public key before staging. Activation keeps a rollback copy;
   the service must restart and pass a health check before the prior version is
-  discarded. A single-node restart can interrupt work.
+  discarded. Activation waits for in-flight MCP tool calls to finish, then
+  rejects new tool calls once restart is queued. A single-node restart still
+  causes a brief disconnect and can interrupt clients that are not represented
+  as active MCP calls.
 - Offline LAN update relay is a Harness distribution path, not a trust bypass:
   the worker performs the same signature, version, target, size, and digest
   checks regardless of where bytes came from.
