@@ -60,9 +60,13 @@ discovery or a downloaded artifact as trustworthy.
   for update success and health/version-mismatch rollback; the Windows
   installer smoke does not run an update. A packaged release worker has not yet
   completed an end-to-end update followed
-  by forced rollback. Update policy remains manual; automatic/maintenance
-  windows are not implemented. Do not call worker updates release-validated
-  until installed-package update and rollback checks pass.
+  by forced rollback. The released Harness remains manual-only. Harness PR
+  [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
+  configurable automatic and maintenance-window policies, but it is still under
+  review and is not part of a released Harness. The worker continues to enforce
+  signed artifact verification and drain active MCP calls before restart. Do
+  not call worker updates release-validated until installed-package update and
+  rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later
   supported macOS release, on Intel and Apple Silicon where the OS supports
   that architecture. Packages use a minimum deployment target of 11.0. This
