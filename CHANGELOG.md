@@ -2,6 +2,15 @@
 
 <!-- version list -->
 
+## v0.19.3 (2026-12-24)
+
+### Bug Fixes
+
+- Skip incompatible macOS package runtime smoke test
+  ([#89](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/89),
+  [`e040742`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/e040742938b6f2beadf556a68ee228fb697607bd))
+
+
 ## v0.19.2 (2026-12-24)
 
 ### Bug Fixes
