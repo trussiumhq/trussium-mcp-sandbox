@@ -34,6 +34,7 @@ use tokio::{
     io::{AsyncRead, AsyncReadExt},
     process::Command,
     sync::Mutex as AsyncMutex,
+    sync::RwLock as AsyncRwLock,
     time::{Duration, interval, timeout},
 };
 
@@ -86,6 +87,8 @@ struct AppState {
     update_dir: PathBuf,
     update_public_key: Option<Vec<u8>>,
     update_lock: Arc<AsyncMutex<()>>,
+    update_gate: Arc<AsyncRwLock<()>>,
+    update_pending: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(feature = "browser")]
     browser: Arc<browser::BrowserSession>,
     #[cfg(feature = "browser")]
@@ -293,6 +296,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         update_dir: update_root(),
         update_public_key: updater::configured_public_key().ok(),
         update_lock: Arc::new(AsyncMutex::new(())),
+        update_gate: Arc::new(AsyncRwLock::new(())),
+        update_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         #[cfg(feature = "browser")]
         browser: browser_session,
         #[cfg(feature = "browser")]
@@ -982,6 +987,10 @@ async fn update_activate(
     {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // Wait for active MCP actions to finish before asking the service manager
+    // to restart this worker. Keep the pending flag set after acceptance so a
+    // new action cannot begin in the restart window.
+    let _drain = state.update_gate.write().await;
     let root = state.update_dir.clone();
     if state_read(&root) != "staged" {
         return (
@@ -1066,8 +1075,7 @@ async fn update_activate(
     if let Err(e) = state_write(&root, "queued") {
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"detail":e}))).into_response();
     }
-    let result = Command::new(trigger.0).args(trigger.1).status().await;
-    if !matches!(result, Ok(s) if s.success()) {
+    if !trigger_worker_update(&state, trigger.0, &trigger.1).await {
         let _ = state_write(&root, "staged");
         return (
             StatusCode::SERVICE_UNAVAILABLE,
@@ -1080,6 +1088,17 @@ async fn update_activate(
         Json(json!({"update_id":id,"state":"queued"})),
     )
         .into_response()
+}
+
+async fn trigger_worker_update(state: &AppState, program: &str, args: &[String]) -> bool {
+    state.update_pending.store(true, Ordering::Release);
+    let result = Command::new(program).args(args).status().await;
+    if matches!(result, Ok(status) if status.success()) {
+        true
+    } else {
+        state.update_pending.store(false, Ordering::Release);
+        false
+    }
 }
 
 async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Response {
@@ -1223,7 +1242,18 @@ async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> R
     match request.method.as_str() {
         "ping" => rpc_result(id, json!({})),
         "tools/list" => rpc_result(id, json!({"tools": tool_specs(&state)})),
-        "tools/call" => call_tool(&state, &headers, id, request.params).await,
+        "tools/call" => {
+            let _operation = state.update_gate.read().await;
+            if state.update_pending.load(Ordering::Acquire) {
+                return rpc_error(
+                    id,
+                    -32004,
+                    "worker update is restarting this node; new actions are temporarily unavailable",
+                    StatusCode::OK,
+                );
+            }
+            call_tool(&state, &headers, id, request.params).await
+        }
         method => rpc_error(
             id,
             -32601,
@@ -2406,6 +2436,8 @@ mod tests {
             update_dir: root.join(".updates"),
             update_public_key: None,
             update_lock: Arc::new(AsyncMutex::new(())),
+            update_gate: Arc::new(AsyncRwLock::new(())),
+            update_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             #[cfg(feature = "browser")]
             browser: Arc::new(browser::BrowserSession::default()),
             #[cfg(feature = "browser")]
@@ -2864,6 +2896,113 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(bad_hmac.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn worker_update_activation_waits_for_active_mcp_calls_to_drain() {
+        let root = tempdir().unwrap();
+        let mut secure_state = state(root.path(), Some("node-token"), false);
+        secure_state.tls_enabled = true;
+        let app = router(secure_state);
+        let update_root = root.path().join(".updates");
+        fs::create_dir_all(&update_root).unwrap();
+        let id = "123e4567-e89b-12d3-a456-426614174000";
+        fs::write(update_root.join("update_id"), id).unwrap();
+        fs::write(update_root.join("state"), "staged").unwrap();
+
+        #[cfg(windows)]
+        let long_command = "ping -n 2 127.0.0.1 > NUL";
+        #[cfg(not(windows))]
+        let long_command = "sleep 0.5";
+        let mut active_call = tokio::spawn(request(
+            app.clone(),
+            "POST",
+            Some("Bearer node-token"),
+            json!({
+                "jsonrpc":"2.0",
+                "id":2,
+                "method":"tools/call",
+                "params":{"name":"run_command","arguments":{"command":long_command,"timeout_seconds":3}}
+            }),
+        ));
+        // Give the shell time to start; the request then holds the operation
+        // read gate while the command remains in flight.
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let approval = signed_update_header(&"a".repeat(40), "node-a", id, "activate", &[]);
+        let mut activation = tokio::spawn(async move {
+            app.oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri(format!("/v1/updates/{id}/activate"))
+                    .header(header::AUTHORIZATION, "Bearer node-token")
+                    .header("x-trussium-update-approval", approval)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+
+        assert!(
+            tokio::time::timeout(Duration::from_millis(80), &mut activation)
+                .await
+                .is_err()
+        );
+        let (active_status, active_response) =
+            tokio::time::timeout(Duration::from_secs(2), &mut active_call)
+                .await
+                .expect("active tool call should finish before update activation")
+                .unwrap();
+        assert_eq!(active_status, StatusCode::OK);
+        assert_eq!(
+            active_response["result"]["structuredContent"]["exit_code"],
+            0
+        );
+        let response = tokio::time::timeout(Duration::from_secs(1), activation)
+            .await
+            .expect("activation should continue after active MCP calls drain")
+            .unwrap();
+        // The fixture has no installed service helper, so activation correctly
+        // refuses to restart; reaching that response proves the drain gate
+        // waited for the in-flight operation first.
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(state_read(&update_root), "staged");
+    }
+
+    #[tokio::test]
+    async fn mcp_rejects_new_tool_calls_after_update_restart_is_queued() {
+        let root = tempdir().unwrap();
+        let app_state = state(root.path(), Some("secret"), false);
+        app_state.update_pending.store(true, Ordering::Release);
+        let app = router(app_state);
+        let (status, response) = request(
+            app,
+            "POST",
+            Some("Bearer secret"),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_workspace_info","arguments":{}}}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(response["error"]["code"], -32004);
+        assert!(
+            response["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("temporarily unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_update_trigger_reopens_tool_calls() {
+        let root = tempdir().unwrap();
+        let app_state = state(root.path(), Some("secret"), false);
+        #[cfg(windows)]
+        let (program, args) = ("cmd", vec!["/C".to_owned(), "exit 1".to_owned()]);
+        #[cfg(not(windows))]
+        let (program, args) = ("sh", vec!["-c".to_owned(), "exit 1".to_owned()]);
+
+        assert!(!trigger_worker_update(&app_state, program, &args).await);
+        assert!(!app_state.update_pending.load(Ordering::Acquire));
     }
 
     #[tokio::test]

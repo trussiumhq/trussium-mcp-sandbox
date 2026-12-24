@@ -42,10 +42,13 @@ or physical LAN setup has been tested.
    self-signed certificates or fall back to HTTP for pairing.
 3. **Worker update release validation:** exercise the existing Harness update
    status, manual install, and signed artifact relay against an installed
-   packaged worker. Verify activation, authenticated version confirmation,
-   health-check failure, and rollback. Add configurable automatic and
-   maintenance-window policies only with explicit safeguards against updating
-   during active work.
+   packaged worker. The Rust worker drains in-flight MCP tool calls before
+   accepting an update restart and rejects new calls after restart is queued
+   ([issue #92](https://github.com/trussiumhq/trussium-mcp-sandbox/issues/92));
+   focused tests cover both behaviors. Verify activation, authenticated
+   version confirmation, health-check failure, and rollback on a packaged
+   worker. Add configurable automatic and maintenance-window policies only
+   with explicit safeguards against updating during active work.
 4. **Offline relay validation:** test Harness relay of signed update bytes on
    a trusted LAN without an internet gateway. Verify the worker enforces the
    same signature, target, version, size, and digest checks regardless of

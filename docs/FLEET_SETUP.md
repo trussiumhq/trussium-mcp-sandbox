@@ -201,10 +201,12 @@ target, version, digest, and size before staging it; update requests and
 artifact bytes are protected by per-operation HMAC approval.
 
 Activation runs through the installed per-user updater service/task. The
-worker manager restarts the process and checks an authenticated response for
-the expected node ID and version. If the health/version check fails, it
-restores the previous executable. The worker briefly disconnects during this
-single-node restart; this is not zero-downtime. `GET /v1/updates/status`
+worker waits for in-flight MCP tool calls to finish before queueing the
+restart, then temporarily refuses new tool calls until the service manager
+restarts it. The worker manager checks an authenticated response for the
+expected node ID and version. If the health/version check fails, it restores
+the previous executable. The worker briefly disconnects during this single-node
+restart; this is not zero-downtime. `GET /v1/updates/status`
 reports the selected worker's version, target, policy, progress/state, and
 whether its updater helper is available. A missing helper or unavailable
 platform asset fails closed; the Harness does not route the update to another
