@@ -59,8 +59,6 @@ discovery or a downloaded artifact as trustworthy.
   by forced rollback. Update policy remains manual; automatic/maintenance
   windows are not implemented. Do not call worker updates release-validated
   until installed-package update and rollback checks pass.
-  Do not call worker updates release-validated until installed-package update
-  and rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later
   supported macOS release, on Intel and Apple Silicon where the OS supports
   that architecture. Packages use a minimum deployment target of 11.0. This
