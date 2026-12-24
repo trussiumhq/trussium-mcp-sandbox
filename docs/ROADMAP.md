@@ -18,27 +18,38 @@ or physical LAN setup has been tested.
   the discovered endpoint. Pairing remains unavailable over plain HTTP.
 - Signed update verification, release manifest signing, public-key
   provisioning, and stage/activate/rollback service scripts are implemented.
-  The `TRUSSIUM_UPDATE_SIGNING_KEY_PEM` Actions secret is configured and its
-  key pair was validated. A tagged release still needs to publish and verify
-  signed update assets end to end.
+- Harness pairing, first-launch local worker setup, Cloud/local routing, and
+  native local bundles landed in Harness PRs [#339](https://github.com/trussiumhq/trussium-agent-harness/pull/339)
+  and [#341](https://github.com/trussiumhq/trussium-agent-harness/pull/341).
+  Their CI passed, including Linux/Windows desktop bundles, macOS PKG
+  validation, and CPU/Rust two-node fleet integration. This is CI evidence;
+  it does not replace testing on separate physical computers.
+- The Sandbox `v0.19.3` release publishes signed worker update assets. The
+  Harness has manual update/status and relay flows, but an installed packaged
+  worker has not yet completed an update and forced rollback as a release test.
 
 ## Next milestones
 
-1. **Pairing release validation:** exercise the merged Harness pairing API in
-   cross-repository CI; test certificate validation, failed storage, and
-   credential redaction on macOS, Windows, and Linux. Harness unit coverage
-   already exercises expiry, replay, rotation, and independent pairing-service
-   instances. The two-node Rust smoke validates discovery, explicit credential
-   registration, approval, and selected-node routing; it does not yet exercise
-   the full HTTPS pairing flow.
+1. **Pairing release validation:** extend cross-repository CI to exercise the
+   complete HTTPS pairing flow, including certificate validation, failed
+   storage, and credential redaction on macOS, Windows, and Linux. Harness
+   unit coverage exercises expiry, replay, rotation, and independent
+   pairing-service instances. Existing two-node CI validates discovery,
+   authenticated registration, approval, and selected-node routing, but not a
+   complete pairing-code claim between separate physical computers.
 2. **TLS setup:** provide a clear certificate provisioning path for local
    nodes. Preserve system CA and hostname validation. Do not silently accept
    self-signed certificates or fall back to HTTP for pairing.
-3. **Worker updates:** expose update policy, version, and progress in the
-   Harness; add authenticated post-restart version confirmation.
-4. **Offline relay:** let the Harness relay verified update bytes across the
-   trusted LAN when a worker cannot reach the internet. The worker must verify
-   the same signature and manifest.
+3. **Worker update release validation:** exercise the existing Harness update
+   status, manual install, and signed artifact relay against an installed
+   packaged worker. Verify activation, authenticated version confirmation,
+   health-check failure, and rollback. Add configurable automatic and
+   maintenance-window policies only with explicit safeguards against updating
+   during active work.
+4. **Offline relay validation:** test Harness relay of signed update bytes on
+   a trusted LAN without an internet gateway. Verify the worker enforces the
+   same signature, target, version, size, and digest checks regardless of
+   artifact source.
 5. **LAN validation:** test automatic discovery and explicit pairing on a
    Wi-Fi LAN with the internet gateway disconnected. Test blocked multicast,
    client isolation, firewall denial, hostname/IP changes, stale records, and
@@ -51,9 +62,10 @@ or physical LAN setup has been tested.
    workflow now installs each architecture's package and checks its service
    health on the matching macOS 15 runner; obtain a passing package-test Actions
    run before treating that as evidence. Test the packaged installer and service on macOS
-   11.7.4 before calling the full package range runtime-validated. Also verify
-   each optional browser and desktop feature on the OS versions it claims to
-   support.
+   11.7.4 before calling the full package range runtime-validated. PR #339's
+   macOS PKG validation passed on CI, but that does not establish 11.7.4
+   compatibility. Also verify each optional browser and desktop feature on the
+   OS versions it claims to support.
 7. **Documentation/release gate:** keep README, fleet setup, Harness CLI/UI
    docs, ADRs, release notes, and downloads aligned with tested behavior. Run
    the full CI matrix and the two-node Harness integration before release.
@@ -71,4 +83,13 @@ Apple Silicon macOS 15, pending a successful package-test Actions run. The
 core binary also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
 packaged service is run on macOS 11.7.4, report full package compatibility as
 unverified. Keep Intel (`x86_64`) and Apple Silicon (`arm64`) package and test
-results separate.
+results separate. The currently verified CI evidence includes macOS 15 package
+validation in Harness PR #339; actual macOS 11.7.4 PKG and service behavior
+remains unverified.
+
+## Follow-up tracking
+
+Remaining Harness and Sandbox release-readiness work is tracked in
+[Harness issue #342](https://github.com/trussiumhq/trussium-agent-harness/issues/342):
+signed remote update lifecycle validation, physical-host macOS 11.7.4 and 15
+checks, and accurate documentation of completed versus unverified behavior.

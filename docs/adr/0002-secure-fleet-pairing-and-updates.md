@@ -1,6 +1,6 @@
 # ADR 0002: Explicit LAN pairing and signed worker updates
 
-- **Status:** Accepted; implementation is in progress
+- **Status:** Accepted; core implementation is merged, end-to-end release validation remains in progress
 - **Date:** 2026-12-22
 
 ## Context
@@ -43,11 +43,14 @@ discovery or a downloaded artifact as trustworthy.
   secure pairing transport.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
-  They do not yet implement Harness-driven downloads, update policy/progress,
-  authenticated version confirmation, or LAN relay. The repository signing
-  secret is configured and the key pair was validated; a tagged release and
-  end-to-end consumer verification are still required before signed update
-  publication is considered validated.
+  Harness manual update/status and signed artifact relay flows are implemented.
+  Sandbox release `v0.19.3` publishes signed worker assets, and the Harness
+  bundle, pairing, routing, and two-node fleet checks passed in PRs #339 and
+  #341. A packaged worker has not yet completed an end-to-end signed update
+  followed by forced rollback in release validation. Automatic/maintenance
+  update policy and update-during-active-work safeguards remain follow-up work.
+  Do not call worker updates release-validated until installed-package update
+  and rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later
   supported macOS release, on Intel and Apple Silicon where the OS supports
   that architecture. Packages use a minimum deployment target of 11.0. This
@@ -62,3 +65,6 @@ are staged, restarted, health-checked, and rolled back on failure; and package
 tests pass on macOS 11.7.4 and the current macOS release on both supported
 architectures where hardware is available. Those checkpoints do not replace
 dependency and release validation across the full 11+ target range.
+
+The next release-readiness work is tracked in
+[Harness issue #342](https://github.com/trussiumhq/trussium-agent-harness/issues/342).
