@@ -115,14 +115,12 @@ pub fn verify_update(
     if !safe_artifact_name(&manifest.artifact_name) {
         return Err("update artifact name is invalid".into());
     }
+    let current = StableVersion::parse(current_version)
+        .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
     let offered = StableVersion::parse(&manifest.version)
         .ok_or_else(|| "update version is not a stable x.y.z version".to_owned())?;
-    if let Some(current_version) = current_version {
-        let current = StableVersion::parse(current_version)
-            .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
-        if offered.cmp(&current) != Ordering::Greater {
-            return Err("update version must be newer than the installed worker".into());
-        }
+    if offered.cmp(&current) != Ordering::Greater {
+        return Err("update version must be newer than the installed worker".into());
     }
     if manifest.size != artifact.len() as u64 {
         return Err("update artifact size does not match signed manifest".into());
@@ -272,12 +270,14 @@ fn validate_manifest_metadata(
     if !safe_artifact_name(&manifest.artifact_name) {
         return Err("update artifact name is invalid".into());
     }
-    let current = StableVersion::parse(current_version)
-        .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
     let offered = StableVersion::parse(&manifest.version)
         .ok_or_else(|| "update version is not a stable x.y.z version".to_owned())?;
-    if offered.cmp(&current) != Ordering::Greater {
-        return Err("update version must be newer than the installed worker".into());
+    if let Some(current_version) = current_version {
+        let current = StableVersion::parse(current_version)
+            .ok_or_else(|| "current worker version is not a stable x.y.z version".to_owned())?;
+        if offered.cmp(&current) != Ordering::Greater {
+            return Err("update version must be newer than the installed worker".into());
+        }
     }
     if manifest.size != artifact_len {
         return Err("update artifact size does not match signed manifest".into());
