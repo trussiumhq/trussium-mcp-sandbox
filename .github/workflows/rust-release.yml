@@ -187,7 +187,7 @@ jobs:
           cp "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" pkgroot/usr/local/bin/
           cp scripts/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
           cp scripts/manage-worker.sh scripts/run-update-job.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
-          cp update-public-key.txt pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp update-manifest.json update-public-key.txt pkgroot/usr/local/share/trussium-mcp-sandbox/
           cp scripts/manage-worker.sh pkgroot/usr/local/bin/trussium-mcp-sandbox-manage
           chmod 755 pkgroot/usr/local/bin/trussium-mcp-sandbox-rs pkgroot/usr/local/bin/trussium-mcp-sandbox-manage pkgroot/usr/local/share/trussium-mcp-sandbox/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/manage-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/run-update-job.sh
           chmod 755 packaging/macos/postinstall
@@ -209,6 +209,7 @@ jobs:
           grep -F 'usr/local/bin/trussium-mcp-sandbox-rs' pkg-payload.txt
           grep -F 'usr/local/bin/trussium-mcp-sandbox-manage' pkg-payload.txt
           grep -F 'usr/local/share/trussium-mcp-sandbox/update-public-key.txt' pkg-payload.txt
+          grep -F 'usr/local/share/trussium-mcp-sandbox/update-manifest.json' pkg-payload.txt
           grep -F 'usr/local/share/trussium-mcp-sandbox/run-update-job.sh' pkg-payload.txt
           shasum -a 256 "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" > "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg.sha256"
       - name: Install and smoke-test macOS package on the release runner
