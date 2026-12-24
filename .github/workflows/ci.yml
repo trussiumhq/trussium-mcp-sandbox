@@ -44,6 +44,33 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./scripts/test-install-worker.ps1
+      - name: Install WiX Toolset for Windows MSI validation
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 4.0.5
+          "$env:USERPROFILE\.dotnet\tools" >> $env:GITHUB_PATH
+      - name: Build, install, and remove Windows MSI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cargo build --manifest-path rust/Cargo.toml --locked --release --features desktop
+          $package = Join-Path $env:RUNNER_TEMP 'trussium-mcp-sandbox-ci.msi'
+          $testPublicKey = Join-Path $env:RUNNER_TEMP 'update-public-key.txt'
+          $publicKeyText = [Convert]::ToBase64String([byte[]](0..31)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
+          Set-Content -LiteralPath $testPublicKey -Value $publicKeyText -NoNewline
+          ./packaging/windows/build-msi.ps1 `
+            -Binary 'rust\target\release\trussium-mcp-sandbox-rs.exe' `
+            -UpdatePublicKey $testPublicKey `
+            -Version '0.0.1' -Output $package
+          $install = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/i', $package, '/qn', '/norestart')
+          if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
+          $root = Join-Path $env:ProgramFiles 'Trussium\McpSandbox'
+          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt', 'README.md', 'FLEET_SETUP.md')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "MSI did not install $file." }
+          }
+          $remove = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/x', $package, '/qn', '/norestart')
+          if ($remove.ExitCode -ne 0) { throw "MSI uninstall failed with exit code $($remove.ExitCode)." }
       - name: Verify macOS minimum deployment target
         if: runner.os == 'macOS'
         run: |
