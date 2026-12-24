@@ -143,13 +143,14 @@ jobs:
           package="trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-linux-x86_64.deb"
           bash packaging/linux/build-deb.sh \
             "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" \
-            update-public-key.txt "$TRUSSIUM_BUILD_VERSION" amd64 "$package"
+            update-manifest.json update-public-key.txt "$TRUSSIUM_BUILD_VERSION" amd64 "$package"
           sudo dpkg --install "$package"
           test -x /usr/bin/trussium-mcp-sandbox-install
           test -x /usr/bin/trussium-mcp-sandbox-manage
           test -x /usr/lib/trussium-mcp-sandbox/trussium-mcp-sandbox-rs
           test -x /usr/lib/trussium-mcp-sandbox/run-update-job.sh
           test -f /usr/lib/trussium-mcp-sandbox/update-public-key.txt
+          test -f /usr/lib/trussium-mcp-sandbox/update-manifest.json
           dpkg-query --show trussium-mcp-sandbox
           sudo dpkg --remove trussium-mcp-sandbox
           sha256sum "$package" > "$package.sha256"
