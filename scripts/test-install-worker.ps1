@@ -14,6 +14,7 @@ Copy-Item (Join-Path $repo "scripts/run-update-job.ps1") $release
 $builtBinary = Join-Path $repo "rust/target/debug/trussium-mcp-sandbox-rs.exe"
 if (-not (Test-Path -LiteralPath $builtBinary -PathType Leaf)) { throw "Build the Rust worker before running the installer smoke test." }
 Copy-Item $builtBinary (Join-Path $release "trussium-mcp-sandbox-rs.exe")
+$hasPairCode = $true
 $signingKeyFile = Join-Path $temp "test-update-signing-key.pem"
 python -c "from cryptography.hazmat.primitives import serialization; from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey; k=Ed25519PrivateKey.generate(); print(k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode(), end='')" | Set-Content -NoNewline -LiteralPath $signingKeyFile
 if ($LASTEXITCODE -ne 0) { throw "Could not create a temporary update signing key." }
