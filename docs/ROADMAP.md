@@ -24,16 +24,19 @@ or physical LAN setup has been tested.
   Their CI passed, including Linux/Windows desktop bundles, macOS PKG
   validation, and CPU/Rust two-node fleet integration. This is CI evidence;
   it does not replace testing on separate physical computers.
-- Sandbox release `v0.19.4` publishes signed worker update assets. In release
+- Sandbox release `v0.19.5` publishes signed worker update assets. Release
   workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556),
   the Linux, Windows, macOS 11+ Intel, and macOS 11+ arm64 release jobs passed;
   the Intel PKG install, LaunchAgent startup, and service-health smoke passed
   on macOS 15 Intel. The arm64 PKG install, LaunchAgent setup, permissions, and
   binary-architecture checks passed on a macOS 15 x86_64 runner; its service
   health check was skipped because the runner architecture did not match. The
-  universal macOS binary archive job completed successfully.
-  This verifies CI packaging, not installed-worker update/rollback on a physical
-  host or runtime compatibility on macOS 11.7.4.
+  universal macOS binary archive job completed successfully. Sandbox PR #91
+  merged the first-install `verify-install` command after v0.19.5 was published;
+  a new stable Sandbox release containing that command is still required before
+  a fresh Harness bundle can validate first-run worker setup. This verifies CI
+  packaging, not installed-worker update/rollback on a physical host or runtime
+  compatibility on macOS 11.7.4.
 
 ## Next milestones
 
