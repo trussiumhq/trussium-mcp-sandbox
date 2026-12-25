@@ -32,7 +32,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
-      TRUSSIUM_BUILD_VERSION: 0.0.0-ci.${{ github.run_number }}
+      # The installer accepts only stable x.y.z versions in signed manifests.
+      TRUSSIUM_BUILD_VERSION: 0.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@1.88.0
@@ -49,6 +50,9 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
+          import os
+          import subprocess
+          import sys
           from cryptography.hazmat.primitives import serialization
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -57,22 +61,35 @@ jobs:
               serialization.Encoding.PEM,
               serialization.PrivateFormat.PKCS8,
               serialization.NoEncryption(),
+          ).decode()
+          env = {**os.environ, "TRUSSIUM_UPDATE_SIGNING_KEY_PEM": pem}
+          subprocess.run(
+              [
+                  sys.executable,
+                  "scripts/sign-update.py",
+                  "--artifact",
+                  "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs",
+                  "--version",
+                  os.environ["TRUSSIUM_BUILD_VERSION"],
+                  "--target",
+                  "${{ matrix.update_target }}",
+                  "--artifact-name",
+                  "worker-${{ matrix.label }}",
+                  "--manifest",
+                  "update-manifest.json",
+                  "--public-key",
+                  "update-public-key.txt",
+              ],
+              check=True,
+              env=env,
           )
-          with open("test-update-key.pem", "wb") as key_file:
-              key_file.write(pem)
           PY
-          export TRUSSIUM_UPDATE_SIGNING_KEY_PEM="$(cat test-update-key.pem)"
-          rm -f test-update-key.pem
-          binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
-          python scripts/sign-update.py --artifact "$binary" \
-            --version "$TRUSSIUM_BUILD_VERSION" \
-            --target "${{ matrix.update_target }}" \
-            --artifact-name "worker-${{ matrix.label }}" \
-            --manifest update-manifest.json \
-            --public-key update-public-key.txt
       - name: Build macOS package
         shell: bash
         run: |
+          binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+          TRUSSIUM_UPDATE_PUBLIC_KEY="$(cat update-public-key.txt)" \
+            "$binary" verify-install update-manifest.json "$binary"
           version="${TRUSSIUM_BUILD_VERSION#v}"
           mkdir -p pkgroot/usr/local/bin pkgroot/usr/local/share/trussium-mcp-sandbox
           export COPYFILE_DISABLE=1

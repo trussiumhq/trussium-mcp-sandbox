@@ -16,9 +16,10 @@ uid="$(id -u)"
 label=com.trussium.mcp-sandbox
 support="$HOME/Library/Application Support/Trussium/McpSandbox"
 agent="$HOME/Library/LaunchAgents/$label.plist"
+updater_agent="$HOME/Library/LaunchAgents/$label.updater.plist"
 local_binary="$HOME/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
 local_root="$HOME/.local/share/trussium-mcp-sandbox"
-if [[ -e "$agent" || -e "$support" || -e "$local_root" || \
+if [[ -e "$agent" || -e "$updater_agent" || -e "$support" || -e "$local_root" || \
       -e /usr/local/bin/trussium-mcp-sandbox-rs || \
       -e /usr/local/bin/trussium-mcp-sandbox-manage || \
       -e /usr/local/share/trussium-mcp-sandbox ]]; then
@@ -27,7 +28,8 @@ if [[ -e "$agent" || -e "$support" || -e "$local_root" || \
 fi
 cleanup() {
   /bin/launchctl bootout "gui/$uid/$label" >/dev/null 2>&1 || true
-  /bin/rm -f "$agent" "$local_binary"
+  /bin/launchctl bootout "gui/$uid/$label.updater" >/dev/null 2>&1 || true
+  /bin/rm -f "$agent" "$updater_agent" "$local_binary"
   /bin/rm -rf "$support" "$local_root"
   /usr/bin/sudo -n /bin/rm -f /usr/local/bin/trussium-mcp-sandbox-rs \
     /usr/local/bin/trussium-mcp-sandbox-manage
@@ -35,7 +37,12 @@ cleanup() {
 }
 trap cleanup EXIT
 
-/usr/bin/sudo -n /usr/sbin/installer -pkg "$pkg_path" -target /
+if ! /usr/bin/sudo -n /usr/sbin/installer -verboseR -pkg "$pkg_path" -target /; then
+  echo "Sandbox package installation failed. Recent macOS installer messages:" >&2
+  /usr/bin/sudo -n /usr/bin/tail -n 100 /var/log/install.log |
+    /usr/bin/grep -E 'trussium|Trussium|postinstall|package_script_service' >&2 || true
+  exit 1
+fi
 test -x "$local_binary"
 test -f "$agent"
 test -f "$support/node.env"
