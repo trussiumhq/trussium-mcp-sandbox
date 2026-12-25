@@ -1,0 +1,97 @@
+name: macOS package install validation
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/rust-release.yml"
+      - ".github/workflows/macos-pkg-validation.yml"
+      - "packaging/macos/**"
+      - "scripts/test-macos-pkg.sh"
+      - "scripts/sign-update.py"
+      - "rust/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install-smoke:
+    name: Install ${{ matrix.label }} PKG natively
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macos-11plus-x86_64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            update_target: macos-x86_64
+          - label: macos-11plus-arm64
+            os: macos-15
+            target: aarch64-apple-darwin
+            update_target: macos-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      TRUSSIUM_BUILD_VERSION: 0.0.0-ci.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install manifest signing dependency
+        run: python -m pip install --disable-pip-version-check cryptography
+      - name: Build native release worker
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml --target ${{ matrix.target }} --features browser,desktop
+      - name: Sign test update manifest with an ephemeral key
+        shell: bash
+        run: |
+          python - <<'PY'
+          from cryptography.hazmat.primitives import serialization
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+          key = Ed25519PrivateKey.generate()
+          pem = key.private_bytes(
+              serialization.Encoding.PEM,
+              serialization.PrivateFormat.PKCS8,
+              serialization.NoEncryption(),
+          ).decode()
+          with open("$GITHUB_ENV", "a", encoding="utf-8") as env:
+              env.write("TRUSSIUM_UPDATE_SIGNING_KEY_PEM<<EOF\\n")
+              env.write(pem)
+              env.write("EOF\\n")
+          PY
+          binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
+          python scripts/sign-update.py --artifact "$binary" \
+            --version "$TRUSSIUM_BUILD_VERSION" \
+            --target "${{ matrix.update_target }}" \
+            --artifact-name "worker-${{ matrix.label }}" \
+            --manifest update-manifest.json \
+            --public-key update-public-key.txt
+      - name: Build macOS package
+        shell: bash
+        run: |
+          version="${TRUSSIUM_BUILD_VERSION#v}"
+          mkdir -p pkgroot/usr/local/bin pkgroot/usr/local/share/trussium-mcp-sandbox
+          export COPYFILE_DISABLE=1
+          cp "rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs" pkgroot/usr/local/bin/
+          cp scripts/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp scripts/manage-worker.sh scripts/run-update-job.sh pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp update-manifest.json update-public-key.txt pkgroot/usr/local/share/trussium-mcp-sandbox/
+          cp scripts/manage-worker.sh pkgroot/usr/local/bin/trussium-mcp-sandbox-manage
+          chmod 755 pkgroot/usr/local/bin/trussium-mcp-sandbox-rs pkgroot/usr/local/bin/trussium-mcp-sandbox-manage pkgroot/usr/local/share/trussium-mcp-sandbox/install-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/manage-worker.sh pkgroot/usr/local/share/trussium-mcp-sandbox/run-update-job.sh
+          chmod 755 packaging/macos/postinstall
+          pkgbuild --root pkgroot \
+            --scripts packaging/macos \
+            --identifier ai.trussium.mcp-sandbox \
+            --version "$version" \
+            --install-location / \
+            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg"
+      - name: Install and smoke-test macOS package
+        shell: bash
+        run: |
+          bash scripts/test-macos-pkg.sh \
+            "trussium-mcp-sandbox-${TRUSSIUM_BUILD_VERSION}-${{ matrix.label }}.pkg" \
+            "${{ matrix.target }}"
