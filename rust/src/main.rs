@@ -165,6 +165,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
+    if args.first().is_some_and(|arg| arg == "verify-install") && args.len() == 3 {
+        let envelope = fs::read(&args[1])?;
+        let verified = updater::verify_install_file(
+            &envelope,
+            &updater::configured_public_key()?,
+            update_target(),
+            Path::new(&args[2]),
+        )?;
+        println!(
+            "Verified signed release {} for {}",
+            verified.manifest().version,
+            update_target()
+        );
+        return Ok(());
+    }
     if args.first().is_some_and(|arg| arg == "apply-update") && args.len() == 4 {
         let target = PathBuf::from(&args[1]);
         validate_update_target_path(&target)?;
@@ -203,7 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if !args.is_empty() {
-        return Err("Usage: trussium-mcp-sandbox-rs [pair-code|verify-update MANIFEST ARTIFACT|apply-update TARGET MANIFEST ARTIFACT|rollback-update TARGET|finalize-update TARGET]".into());
+        return Err("Usage: trussium-mcp-sandbox-rs [pair-code|verify-update MANIFEST ARTIFACT|verify-install MANIFEST ARTIFACT|apply-update TARGET MANIFEST ARTIFACT|rollback-update TARGET|finalize-update TARGET]".into());
     }
     let tls_cert = env::var_os("SANDBOX_TLS_CERTFILE")
         .filter(|s| !s.is_empty())

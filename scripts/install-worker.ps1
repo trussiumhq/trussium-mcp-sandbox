@@ -1,6 +1,22 @@
 $ErrorActionPreference = "Stop"
 $binary = Join-Path $PSScriptRoot "trussium-mcp-sandbox-rs.exe"
 if (-not (Test-Path $binary)) { throw "Run this script from the extracted release directory." }
+$manifest = Join-Path $PSScriptRoot "update-manifest.json"
+$publicKeyFile = Join-Path $PSScriptRoot "update-public-key.txt"
+if (-not (Test-Path -LiteralPath $manifest -PathType Leaf) -or -not (Test-Path -LiteralPath $publicKeyFile -PathType Leaf)) {
+  throw "Release is missing its signed install manifest or public key."
+}
+$updateKey = (Get-Content -Raw -LiteralPath $publicKeyFile).Trim()
+if ($updateKey -notmatch '^[A-Za-z0-9_-]{43}$') { throw "Release update public key is malformed." }
+$previousUpdateKey = $env:TRUSSIUM_UPDATE_PUBLIC_KEY
+try {
+  $env:TRUSSIUM_UPDATE_PUBLIC_KEY = $updateKey
+  & $binary verify-install $manifest $binary | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "Signed release verification failed; worker was not installed." }
+} finally {
+  if ($null -eq $previousUpdateKey) { Remove-Item Env:TRUSSIUM_UPDATE_PUBLIC_KEY -ErrorAction SilentlyContinue }
+  else { $env:TRUSSIUM_UPDATE_PUBLIC_KEY = $previousUpdateKey }
+}
 
 $root = Join-Path $env:LOCALAPPDATA "Trussium\McpSandbox"
 $config = Join-Path $env:APPDATA "Trussium\McpSandbox"

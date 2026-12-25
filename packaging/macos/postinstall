@@ -4,6 +4,13 @@ umask 077
 
 binary=/usr/local/bin/trussium-mcp-sandbox-rs
 [[ -x "$binary" ]] || exit 1
+release_dir=/usr/local/share/trussium-mcp-sandbox
+manifest="$release_dir/update-manifest.json"
+public_key_file="$release_dir/update-public-key.txt"
+[[ -f "$manifest" && -f "$public_key_file" ]] || { echo "Signed release metadata is missing from the package." >&2; exit 1; }
+update_key="$(/usr/bin/tr -d '\r\n' < "$public_key_file")"
+[[ "$update_key" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "Release update public key is malformed." >&2; exit 1; }
+TRUSSIUM_UPDATE_PUBLIC_KEY="$update_key" "$binary" verify-install "$manifest" "$binary" >/dev/null
 console_user="$(/usr/bin/stat -f '%Su' /dev/console)"
 [[ -n "$console_user" && "$console_user" != root ]] || exit 0
 user_id="$(/usr/bin/id -u "$console_user")"

@@ -27,6 +27,9 @@
           <Component Id="UpdatePublicKeyComponent" Guid="*" Bitness="always64">
             <File Id="UpdatePublicKey" Source="$(var.PackageRoot)\update-public-key.txt" KeyPath="yes" />
           </Component>
+          <Component Id="UpdateManifestComponent" Guid="*" Bitness="always64">
+            <File Id="UpdateManifest" Source="$(var.PackageRoot)\update-manifest.json" KeyPath="yes" />
+          </Component>
           <Component Id="ReadmeComponent" Guid="*" Bitness="always64">
             <File Id="Readme" Source="$(var.PackageRoot)\README.md" KeyPath="yes" />
           </Component>
@@ -59,6 +62,7 @@
       <ComponentRef Id="ManageWorkerComponent" />
       <ComponentRef Id="RunUpdateJobComponent" />
       <ComponentRef Id="UpdatePublicKeyComponent" />
+      <ComponentRef Id="UpdateManifestComponent" />
       <ComponentRef Id="ReadmeComponent" />
       <ComponentRef Id="FleetSetupComponent" />
       <ComponentRef Id="SetupShortcut" />

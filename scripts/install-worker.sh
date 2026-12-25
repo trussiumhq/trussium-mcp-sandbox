@@ -14,6 +14,12 @@ if [[ ! -x "$source_binary" ]]; then
   echo "Run this script from the extracted release directory." >&2
   exit 2
 fi
+manifest="$script_dir/update-manifest.json"
+public_key_file="$script_dir/update-public-key.txt"
+[[ -f "$manifest" && -f "$public_key_file" ]] || { echo "Release is missing its signed install manifest or public key." >&2; exit 2; }
+update_key="$(tr -d '\r\n' < "$public_key_file")"
+[[ "$update_key" =~ ^[A-Za-z0-9_-]{43}$ ]] || { echo "Release update public key is malformed." >&2; exit 2; }
+TRUSSIUM_UPDATE_PUBLIC_KEY="$update_key" "$source_binary" verify-install "$manifest" "$source_binary" >/dev/null
 
 root="$HOME/.local/share/trussium-mcp-sandbox"
 bin="$root/trussium-mcp-sandbox-rs"

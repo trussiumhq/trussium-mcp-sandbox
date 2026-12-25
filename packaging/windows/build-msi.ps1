@@ -1,6 +1,7 @@
 param(
   [Parameter(Mandatory = $true)][string]$Binary,
   [Parameter(Mandatory = $true)][string]$UpdatePublicKey,
+  [Parameter(Mandatory = $true)][string]$UpdateManifest,
   [Parameter(Mandatory = $true)][string]$Version,
   [Parameter(Mandatory = $true)][string]$Output
 )
@@ -9,6 +10,7 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $required = @(
   $Binary,
   $UpdatePublicKey,
+  $UpdateManifest,
   (Join-Path $repoRoot 'scripts\install-worker.ps1'),
   (Join-Path $repoRoot 'scripts\manage-worker.ps1'),
   (Join-Path $repoRoot 'scripts\run-update-job.ps1'),
@@ -30,6 +32,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
   Copy-Item -LiteralPath $Binary -Destination (Join-Path $stage 'trussium-mcp-sandbox-rs.exe')
   Copy-Item -LiteralPath $UpdatePublicKey -Destination (Join-Path $stage 'update-public-key.txt')
+  Copy-Item -LiteralPath $UpdateManifest -Destination (Join-Path $stage 'update-manifest.json')
   Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts\install-worker.ps1') -Destination $stage
   Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts\manage-worker.ps1') -Destination $stage
   Copy-Item -LiteralPath (Join-Path $repoRoot 'scripts\run-update-job.ps1') -Destination $stage

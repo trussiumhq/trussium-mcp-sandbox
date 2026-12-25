@@ -9,10 +9,12 @@ cp "$repo/scripts/install-worker.sh" "$tmp/release/"
 cp "$repo/scripts/manage-worker.sh" "$tmp/release/"
 cp "$repo/scripts/run-update-job.sh" "$tmp/release/"
 printf 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' > "$tmp/release/update-public-key.txt"
+printf '{"signed":"manifest fixture"}\n' > "$tmp/release/update-manifest.json"
 cat > "$tmp/release/trussium-mcp-sandbox-rs" <<'SANDBOX'
 #!/bin/sh
 case "${1:-}" in
   pair-code) printf 'ABCD-EFGH-JKMP-NPQR\n' ;;
+  verify-install) test -f "$2" && test "${TRUSSIUM_UPDATE_PUBLIC_KEY:-}" = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA || exit 1 ;;
   verify-update) printf 'Verified signed update 1.2.3 for test-target\n' ;;
   apply-update)
     target="$2"

@@ -27,6 +27,13 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: ${{ contains(matrix.os, 'macos') && '11.0' || '' }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      - name: Install Windows installer test signing dependency
+        if: runner.os == 'Windows'
+        run: python -m pip install --disable-pip-version-check cryptography
       - uses: dtolnay/rust-toolchain@1.88.0
         with:
           components: rustfmt, clippy
@@ -57,16 +64,19 @@ jobs:
           cargo build --manifest-path rust/Cargo.toml --locked --release --features desktop
           $package = Join-Path $env:RUNNER_TEMP 'trussium-mcp-sandbox-ci.msi'
           $testPublicKey = Join-Path $env:RUNNER_TEMP 'update-public-key.txt'
+          $testManifest = Join-Path $env:RUNNER_TEMP 'update-manifest.json'
           $publicKeyText = [Convert]::ToBase64String([byte[]](0..31)).TrimEnd('=').Replace('+', '-').Replace('/', '_')
           Set-Content -LiteralPath $testPublicKey -Value $publicKeyText -NoNewline
+          Set-Content -LiteralPath $testManifest -Value '{"manifest":"MSI packaging fixture","signature":"fixture"}' -NoNewline
           ./packaging/windows/build-msi.ps1 `
             -Binary 'rust\target\release\trussium-mcp-sandbox-rs.exe' `
             -UpdatePublicKey $testPublicKey `
+            -UpdateManifest $testManifest `
             -Version '0.0.1' -Output $package
           $install = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/i', $package, '/qn', '/norestart')
           if ($install.ExitCode -ne 0) { throw "MSI install failed with exit code $($install.ExitCode)." }
           $root = Join-Path $env:ProgramFiles 'Trussium\McpSandbox'
-          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt', 'README.md', 'FLEET_SETUP.md')) {
+          foreach ($file in @('trussium-mcp-sandbox-rs.exe', 'install-worker.ps1', 'manage-worker.ps1', 'run-update-job.ps1', 'update-public-key.txt', 'update-manifest.json', 'README.md', 'FLEET_SETUP.md')) {
             if (-not (Test-Path -LiteralPath (Join-Path $root $file) -PathType Leaf)) { throw "MSI did not install $file." }
           }
           $remove = Start-Process msiexec.exe -PassThru -Wait -ArgumentList @('/x', $package, '/qn', '/norestart')
