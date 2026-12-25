@@ -38,7 +38,8 @@ jobs:
             update_target: macos-x86_64
             suffix: macos-11plus-x86_64.tar.gz
           - label: macos-11plus-arm64
-            os: macos-15-intel
+            # Install and smoke-test the arm64 package on a native Apple Silicon runner.
+            os: macos-15
             target: aarch64-apple-darwin
             update_target: macos-arm64
             suffix: macos-11plus-arm64.tar.gz
