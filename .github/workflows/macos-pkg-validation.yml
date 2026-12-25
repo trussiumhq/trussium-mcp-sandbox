@@ -59,9 +59,9 @@ jobs:
               serialization.NoEncryption(),
           ).decode()
           with open("$GITHUB_ENV", "a", encoding="utf-8") as env:
-              env.write("TRUSSIUM_UPDATE_SIGNING_KEY_PEM<<EOF\\n")
+              env.write("TRUSSIUM_UPDATE_SIGNING_KEY_PEM<<EOF\n")
               env.write(pem)
-              env.write("EOF\\n")
+              env.write("EOF\n")
           PY
           binary="rust/target/${{ matrix.target }}/release/trussium-mcp-sandbox-rs"
           python scripts/sign-update.py --artifact "$binary" \
