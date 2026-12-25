@@ -47,12 +47,15 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   Harness manual update/status and signed artifact relay flows are implemented.
-  Sandbox release `v0.19.5` publishes signed worker assets. Release workflow
-  [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
-  passed Linux, Windows, macOS Intel, and macOS arm64 release jobs. The Intel
-  PKG service-health smoke passed on macOS 15 Intel; arm64 package installation
-  and architecture checks passed on the x86_64 runner, where service health was
-  skipped. Sandbox post-merge run
+  Sandbox release `v0.20.0` includes first-install `verify-install` and
+  signed worker update assets. Linux, Windows, macOS Intel, and universal
+  macOS archive jobs passed. The arm64 archive and PKG upload did not complete
+  because the arm64 package was installed on an Intel runner and failed in
+  postinstall. Sandbox PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) adds
+  native-architecture package install validation and routes the arm64 job to
+  Apple Silicon. The arm64 package and release assets still need to be rebuilt
+  after that fix. Sandbox post-merge run
   [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
   passed all 10 jobs, including two-node Harness dispatch and optional desktop
   checks. Rust tests cover signature/tamper/target/version/size/digest checks
