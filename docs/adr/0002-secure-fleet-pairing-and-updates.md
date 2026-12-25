@@ -47,7 +47,7 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   Harness manual update/status and signed artifact relay flows are implemented.
-  Sandbox release `v0.19.4` publishes signed worker assets. Release workflow
+  Sandbox release `v0.19.5` publishes signed worker assets. Release workflow
   [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
   passed Linux, Windows, macOS Intel, and macOS arm64 release jobs. The Intel
   PKG service-health smoke passed on macOS 15 Intel; arm64 package installation
@@ -62,8 +62,9 @@ discovery or a downloaded artifact as trustworthy.
   completed an end-to-end update followed
   by forced rollback. The released Harness remains manual-only. Harness PR
   [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
-  configurable automatic and maintenance-window policies, but it is still under
-  review and is not part of a released Harness. The worker continues to enforce
+  configurable automatic and maintenance-window policies; its current-head CI
+  and desktop checks passed, but it is still open and is not part of a released
+  Harness. The worker continues to enforce
   signed artifact verification and drain active MCP calls before restart. Do
   not call worker updates release-validated until installed-package update and
   rollback checks pass.
