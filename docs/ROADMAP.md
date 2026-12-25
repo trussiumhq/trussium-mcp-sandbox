@@ -24,19 +24,18 @@ or physical LAN setup has been tested.
   Their CI passed, including Linux/Windows desktop bundles, macOS PKG
   validation, and CPU/Rust two-node fleet integration. This is CI evidence;
   it does not replace testing on separate physical computers.
-- Sandbox release `v0.19.5` publishes signed worker update assets. Release
-  workflow [#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556),
-  the Linux, Windows, macOS 11+ Intel, and macOS 11+ arm64 release jobs passed;
-  the Intel PKG install, LaunchAgent startup, and service-health smoke passed
-  on macOS 15 Intel. The arm64 PKG install, LaunchAgent setup, permissions, and
-  binary-architecture checks passed on a macOS 15 x86_64 runner; its service
-  health check was skipped because the runner architecture did not match. The
-  universal macOS binary archive job completed successfully. Sandbox PR #91
-  merged the first-install `verify-install` command after v0.19.5 was published;
-  a new stable Sandbox release containing that command is still required before
-  a fresh Harness bundle can validate first-run worker setup. This verifies CI
-  packaging, not installed-worker update/rollback on a physical host or runtime
-  compatibility on macOS 11.7.4.
+- Sandbox release `v0.20.0` includes the first-install `verify-install`
+  command and signed worker update assets. Its Linux, Windows, macOS Intel, and
+  universal macOS archive jobs passed. The arm64 macOS archive and PKG were not
+  uploaded: the package install smoke ran the arm64 binary on an Intel runner
+  and failed in postinstall. Sandbox PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) moves the
+  arm64 package build/install check to Apple Silicon and adds PR-time native
+  package install/health validation for both architectures. Until that fix is
+  merged and v0.20.0 arm64 assets are rebuilt, an Apple Silicon Harness bundle
+  cannot stage the worker. This is CI packaging evidence, not physical
+  installed-worker update/rollback evidence or runtime compatibility on macOS
+  11.7.4.
 
 ## Next milestones
 
