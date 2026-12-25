@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           python - <<'PY'
+          import os
           from cryptography.hazmat.primitives import serialization
           from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -58,7 +59,7 @@ jobs:
               serialization.PrivateFormat.PKCS8,
               serialization.NoEncryption(),
           ).decode()
-          with open("$GITHUB_ENV", "a", encoding="utf-8") as env:
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
               env.write("TRUSSIUM_UPDATE_SIGNING_KEY_PEM<<EOF\n")
               env.write(pem)
               env.write("EOF\n")
