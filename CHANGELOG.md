@@ -2,6 +2,48 @@
 
 <!-- version list -->
 
+## v0.20.0 (2026-12-25)
+
+### Bug Fixes
+
+- Allow signed release verification during first install
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+- Preserve upgrade version checks for first-install verifier
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+- Repair Windows install signature verification
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+- Verify signed Sandbox releases on first install
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+### Code Style
+
+- Format signed release verifier ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+### Features
+
+- Add signed first-install verification command
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+### Testing
+
+- Assert MSI includes signed install manifest
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+- Cover signed first-install verification
+  ([#91](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/91),
+  [`8286771`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/8286771449189f669b26784a7b68724eb215a3f0))
+
+
 ## v0.19.5 (2026-12-24)
 
 ### Bug Fixes
