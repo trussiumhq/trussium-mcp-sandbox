@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v0.21.2 (2026-12-28)
+
+### Bug Fixes
+
+- Keep mDNS discovery available with selected address
+  ([#47](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/47),
+  [`ec2cf38`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ec2cf38b47d24511a0c5233009503ff33aa8b3df))
+
+- Run mDNS advertiser outside async lifespan
+  ([#47](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/47),
+  [`ec2cf38`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ec2cf38b47d24511a0c5233009503ff33aa8b3df))
+
+- Run mDNS lifecycle outside async event loop
+  ([#47](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/47),
+  [`ec2cf38`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ec2cf38b47d24511a0c5233009503ff33aa8b3df))
+
+### Code Style
+
+- Format refresh wait call ([#47](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/47),
+  [`ec2cf38`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/ec2cf38b47d24511a0c5233009503ff33aa8b3df))
+
+
 ## v0.21.1 (2026-12-28)
 
 ### Bug Fixes
