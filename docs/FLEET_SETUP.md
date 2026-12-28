@@ -112,8 +112,10 @@ approval credentials, saves them in a user-only configuration file, and
 defaults to the user’s home workspace. Credentials still need to be entered
 into **Harness → Settings → Fleet** only when using the manual credential
 fallback. The preferred enrollment path is a one-time code: configure a
-certificate trusted by the Harness, restart the Sandbox with HTTPS enabled,
-run `manage-worker.sh pair-code` (or `manage-worker.ps1 pair-code`), and enter
+certificate trusted by the Harness with `manage-worker.sh set-tls CERT KEY`
+(or `manage-worker.ps1 set-tls CERT KEY`), which updates `node.env` and
+restarts the Sandbox with HTTPS enabled, then run `manage-worker.sh pair-code`
+(or `manage-worker.ps1 pair-code`) and enter
 the short-lived code in Fleet. The pairing code expires after five minutes and
 can be claimed once. The Harness receives credentials only over verified TLS;
 the local CLI never prints permanent credentials. Do not send the protected

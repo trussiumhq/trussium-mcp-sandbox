@@ -3,8 +3,9 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-Usage: manage-worker.sh {status|start|stop|restart|pair-code|update|uninstall} [--purge]
+Usage: manage-worker.sh {status|start|stop|restart|pair-code|set-tls|update|uninstall} [--purge]
 
+set-tls CERT KEY          Configure HTTPS PEM cert/key paths in node.env and restart.
 update MANIFEST ARTIFACT  Verify and apply a local signed release, then health-check it.
 
 --purge  Remove saved node credentials during uninstall.
@@ -13,12 +14,31 @@ USAGE
 
 command_name="${1:-}"
 purge=false
-if [[ "${2:-}" == "--purge" ]]; then purge=true; elif [[ "$command_name" != update && -n "${2:-}" ]]; then usage >&2; exit 2; fi
-case "$command_name" in status|start|stop|restart|pair-code|update|uninstall) ;; *) usage >&2; exit 2 ;; esac
+if [[ "${2:-}" == "--purge" ]]; then purge=true; elif [[ "$command_name" != update && "$command_name" != set-tls && -n "${2:-}" ]]; then usage >&2; exit 2; fi
+case "$command_name" in status|start|stop|restart|pair-code|set-tls|update|uninstall) ;; *) usage >&2; exit 2 ;; esac
 if [[ "$purge" == true && "$command_name" != uninstall ]]; then
   echo "--purge is only valid with uninstall." >&2
   exit 2
 fi
+
+write_tls_env() {
+  local target_env="$1"
+  local cert_arg="$2"
+  local key_arg="$3"
+  [[ -f "$target_env" ]] || { echo "Sandbox config is missing: $target_env" >&2; exit 3; }
+  [[ -f "$cert_arg" && -r "$cert_arg" ]] || { echo "TLS certificate file is missing or unreadable: $cert_arg" >&2; exit 2; }
+  [[ -f "$key_arg" && -r "$key_arg" ]] || { echo "TLS private key file is missing or unreadable: $key_arg" >&2; exit 2; }
+  local cert_abs key_abs tmp_env
+  cert_abs="$(cd "$(dirname "$cert_arg")" && pwd)/$(basename "$cert_arg")"
+  key_abs="$(cd "$(dirname "$key_arg")" && pwd)/$(basename "$key_arg")"
+  tmp_env="$(mktemp "${target_env}.tmp.XXXXXX")"
+  chmod 600 "$tmp_env"
+  grep -v -E '^(export )?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' "$target_env" > "$tmp_env" || true
+  printf 'SANDBOX_TLS_CERTFILE=%q\n' "$cert_abs" >> "$tmp_env"
+  printf 'SANDBOX_TLS_KEYFILE=%q\n' "$key_abs" >> "$tmp_env"
+  mv "$tmp_env" "$target_env"
+  chmod 600 "$target_env"
+}
 
 os="$(uname -s)"
 label=com.trussium.mcp-sandbox
@@ -110,6 +130,13 @@ if [[ "$os" == Darwin ]]; then
       set +a
       "$binary" pair-code
       ;;
+    set-tls)
+      [[ $# -eq 3 ]] || { usage >&2; exit 2; }
+      write_tls_env "$env_file" "$2" "$3"
+      ensure_loaded
+      launchctl kickstart -k "$domain/$label"
+      echo "TLS certificate and key configured; Sandbox LaunchAgent restarted."
+      ;;
     uninstall)
       launchctl bootout "$domain/$label" >/dev/null 2>&1 || true
       launchctl disable "$domain/$label" >/dev/null 2>&1 || true
@@ -192,6 +219,13 @@ elif [[ "$os" == Linux ]]; then
       source "$env_file"
       set +a
       "$local_bin" pair-code
+      ;;
+    set-tls)
+      [[ $# -eq 3 ]] || { usage >&2; exit 2; }
+      write_tls_env "$env_file" "$2" "$3"
+      systemctl --user daemon-reload
+      systemctl --user restart "$service"
+      echo "TLS certificate and key configured; Sandbox systemd user service restarted."
       ;;
     uninstall)
       systemctl --user disable --now "$service" >/dev/null 2>&1 || true
