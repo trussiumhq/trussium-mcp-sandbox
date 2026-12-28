@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true, Position = 0)]
-  [ValidateSet("status", "start", "stop", "restart", "pair-code", "update", "uninstall")]
+  [ValidateSet("status", "start", "stop", "restart", "pair-code", "set-tls", "update", "uninstall")]
   [string]$Action,
   [Parameter(Position = 1)] [string]$Manifest,
   [Parameter(Position = 2)] [string]$Artifact,
@@ -39,6 +39,23 @@ switch ($Action) {
     Import-SandboxEnvironment
     & $binary pair-code
     if ($LASTEXITCODE -ne 0) { throw "Sandbox pairing-code command failed with exit code $LASTEXITCODE." }
+  }
+  "set-tls" {
+    if ([string]::IsNullOrWhiteSpace($Manifest) -or [string]::IsNullOrWhiteSpace($Artifact)) { throw "Usage: manage-worker.ps1 set-tls CERT KEY" }
+    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { throw "Sandbox credential file is missing." }
+    if (-not (Test-Path -LiteralPath $Manifest -PathType Leaf)) { throw "TLS certificate file is missing: $Manifest" }
+    if (-not (Test-Path -LiteralPath $Artifact -PathType Leaf)) { throw "TLS private key file is missing: $Artifact" }
+    $certAbs = (Resolve-Path -LiteralPath $Manifest).Path
+    $keyAbs = (Resolve-Path -LiteralPath $Artifact).Path
+    $lines = Get-Content -LiteralPath $envFile | Where-Object { $_ -notmatch '^(export\s+)?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' }
+    $lines += "SANDBOX_TLS_CERTFILE=`"$certAbs`""
+    $lines += "SANDBOX_TLS_KEYFILE=`"$keyAbs`""
+    $tmpEnv = "$envFile.tmp.$([Guid]::NewGuid().ToString('N'))"
+    Set-Content -LiteralPath $tmpEnv -Value $lines -Encoding UTF8
+    Move-Item -LiteralPath $tmpEnv -Destination $envFile -Force
+    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    Start-ScheduledTask -TaskName $taskName
+    Write-Host "TLS certificate and key configured; Sandbox scheduled task restarted."
   }
   "update" {
     if ([string]::IsNullOrWhiteSpace($Manifest) -or [string]::IsNullOrWhiteSpace($Artifact)) { throw "Usage: manage-worker.ps1 update MANIFEST ARTIFACT" }
