@@ -119,9 +119,7 @@ def create_app(
         async def refresh_advertisement() -> None:
             while not refresh_stop.is_set():
                 try:
-                    await asyncio.wait_for(
-                        refresh_stop.wait(), timeout=DISCOVERY_REFRESH_SECONDS
-                    )
+                    await asyncio.wait_for(refresh_stop.wait(), timeout=DISCOVERY_REFRESH_SECONDS)
                 except TimeoutError:
                     pass
                 if refresh_stop.is_set():
