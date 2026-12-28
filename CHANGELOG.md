@@ -2,6 +2,84 @@
 
 <!-- version list -->
 
+## v0.21.0 (2026-12-28)
+
+### Documentation
+
+- Align update policy roadmap with Harness PR
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Clarify macOS arm64 release smoke limits
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Clarify update test evidence ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Clarify worker update test coverage
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Distinguish arm64 package architecture smoke
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Qualify macOS arm64 package validation
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Record completed universal macOS release job
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Record current worker release dependency
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Record signed worker release validation
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Record v0.20.0 arm64 package validation gap
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Refresh worker release validation record
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Refresh worker release validation roadmap
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Remove duplicate update validation note
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- Update worker release validation status
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+- **adr**: Clarify Harness update policy status
+  ([#94](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/94),
+  [`1152528`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/1152528d4f14915bdcb2eab0bee1e52f97f2853e))
+
+### Features
+
+- Add set-tls command to manage-worker.sh
+  ([#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97),
+  [`78d91da`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/78d91dac07e411a97e100e9ca5b7b62aefb1ca1d))
+
+- Add set-tls command to worker management scripts
+  ([#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97),
+  [`78d91da`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/78d91dac07e411a97e100e9ca5b7b62aefb1ca1d))
+
+- Add set-tls to manage-worker.ps1 and document it
+  ([#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97),
+  [`78d91da`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/78d91dac07e411a97e100e9ca5b7b62aefb1ca1d))
+
+
 ## v0.20.0 (2026-12-25)
 
 ### Bug Fixes
