@@ -47,13 +47,30 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   Harness manual update/status and signed artifact relay flows are implemented.
-  Sandbox release `v0.19.3` publishes signed worker assets, and the Harness
-  bundle, pairing, routing, and two-node fleet checks passed in PRs #339 and
-  #341. A packaged worker has not yet completed an end-to-end signed update
-  followed by forced rollback in release validation. Automatic/maintenance
-  update policy and update-during-active-work safeguards remain follow-up work.
-  Do not call worker updates release-validated until installed-package update
-  and rollback checks pass.
+  Sandbox release `v0.20.0` includes first-install `verify-install` and
+  signed worker update assets. Linux, Windows, macOS Intel, and universal
+  macOS archive jobs passed. The arm64 archive and PKG upload did not complete
+  because the arm64 package was installed on an Intel runner and failed in
+  postinstall. Sandbox PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) adds
+  native-architecture package install validation and routes the arm64 job to
+  Apple Silicon. The arm64 package and release assets still need to be rebuilt
+  after that fix. Sandbox post-merge run
+  [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
+  passed all 10 jobs, including two-node Harness dispatch and optional desktop
+  checks. Rust tests cover signature/tamper/target/version/size/digest checks
+  and staged-file rollback. The Linux/macOS installer smoke uses a fake worker
+  for update success and health/version-mismatch rollback; the Windows
+  installer smoke does not run an update. A packaged release worker has not yet
+  completed an end-to-end update followed
+  by forced rollback. The released Harness remains manual-only. Harness PR
+  [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
+  configurable automatic and maintenance-window policies; its current-head CI
+  and desktop checks passed, but it is still open and is not part of a released
+  Harness. The worker continues to enforce
+  signed artifact verification and drain active MCP calls before restart. Do
+  not call worker updates release-validated until installed-package update and
+  rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later
   supported macOS release, on Intel and Apple Silicon where the OS supports
   that architecture. Packages use a minimum deployment target of 11.0. This
