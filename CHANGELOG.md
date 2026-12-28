@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.21.1 (2026-12-28)
+
+### Bug Fixes
+
+- **ci**: Export ephemeral update key before signing manifest
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+- **ci**: Run arm64 macOS package smoke test natively
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+- **ci**: Verify native macOS package manifests before install
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+- **ci**: Write ephemeral signing key to runner environment
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+- **ci**: Write test signing key to GitHub environment
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+### Testing
+
+- **ci**: Install macOS packages on native architectures
+  ([#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96),
+  [`98782fc`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/98782fcdde0e3abae1a4e101311da9bcc7cdf81b))
+
+
 ## v0.21.0 (2026-12-28)
 
 ### Documentation
