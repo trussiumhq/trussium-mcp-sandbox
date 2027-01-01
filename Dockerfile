@@ -11,6 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY rust/Cargo.toml rust/Cargo.lock ./rust/
 COPY rust/src ./rust/src
 
+ARG TRUSSIUM_BUILD_VERSION=""
+ENV TRUSSIUM_BUILD_VERSION=${TRUSSIUM_BUILD_VERSION}
 RUN cargo build --manifest-path rust/Cargo.toml --release --locked
 
 FROM debian:bookworm-slim

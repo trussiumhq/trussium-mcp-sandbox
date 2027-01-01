@@ -48,6 +48,7 @@ python_version = "3.12"
 strict = true
 
 [tool.semantic_release]
+# rust/Cargo.toml is synced with Cargo.lock together; release workflows inject TRUSSIUM_BUILD_VERSION.
 version_toml = ["pyproject.toml:project.version"]
 branch = "main"
 tag_format = "v{version}"
