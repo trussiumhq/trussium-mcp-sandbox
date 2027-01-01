@@ -3696,7 +3696,10 @@ zUIaaj+r25pN5dH4l5mES3U=
             normalize_build_version(Some("   ")),
             env!("CARGO_PKG_VERSION")
         );
-        assert_eq!(normalize_build_version(Some("v")), env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            normalize_build_version(Some("v")),
+            env!("CARGO_PKG_VERSION")
+        );
         assert_eq!(normalize_build_version(None), env!("CARGO_PKG_VERSION"));
     }
 }
