@@ -95,6 +95,8 @@ for platform in Darwin Linux; do
   printf 'queued\n' > "$update_dir/state"
   env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$home/.local/share/trussium-mcp-sandbox/run-update-job.sh" >/dev/null
   test "$(cat "$update_dir/state")" = succeeded
+  installed_binary="$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+  cmp -s "$tmp/update-worker.bin" "$installed_binary"
   if [[ "$platform" == Darwin ]]; then
     test -f "$home/Library/LaunchAgents/com.trussium.mcp-sandbox.plist"
     test -f "$home/Library/LaunchAgents/com.trussium.mcp-sandbox.updater.plist"
@@ -107,18 +109,28 @@ for platform in Darwin Linux; do
     pair_output="$(env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" pair-code)"
     [[ "$pair_output" == "ABCD-EFGH-JKMP-NPQR" && "$pair_output" != *"$node_token"* ]]
     grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
-    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_FAILURE=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+    failed_health_artifact="$tmp/update-worker-health-failure.bin"
+    cp "$tmp/update-worker.bin" "$failed_health_artifact"
+    printf '\n# health failure candidate\n' >> "$failed_health_artifact"
+    cp "$installed_binary" "$tmp/expected-rollback-$platform.bin"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_FAILURE=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$failed_health_artifact" >/dev/null 2>&1; then
       echo "Expected failed health check to reject the update." >&2
       exit 1
     fi
-    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_MISMATCH=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null 2>&1; then
+    cmp -s "$tmp/expected-rollback-$platform.bin" "$installed_binary"
+    mismatched_artifact="$tmp/update-worker-identity-mismatch.bin"
+    cp "$tmp/update-worker.bin" "$mismatched_artifact"
+    printf '\n# identity mismatch candidate\n' >> "$mismatched_artifact"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_MISMATCH=1 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$mismatched_artifact" >/dev/null 2>&1; then
       echo "Expected wrong node identity/version to reject the update." >&2
       exit 1
     fi
-    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_VERSION=v1.2.3 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null
-    # The failed second update must restore the last healthy (first updated)
-    # binary, since the successful first update finalized its older backup.
-    grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+    cmp -s "$tmp/expected-rollback-$platform.bin" "$installed_binary"
+    healthy_artifact="$tmp/update-worker-healthy.bin"
+    cp "$tmp/update-worker.bin" "$healthy_artifact"
+    printf '\n# healthy update candidate\n' >> "$healthy_artifact"
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_VERSION=v1.2.3 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$healthy_artifact" >/dev/null
+    cmp -s "$healthy_artifact" "$installed_binary"
     tls_cert="$tmp/tls cert-$platform.pem"
     tls_key="$tmp/tls key-$platform.pem"
     bad_cert="$tmp/tls\"bad-$platform.pem"
