@@ -32,6 +32,16 @@ The summary returns a bounded file list. Pass both `scope` (one of
 parameters for a bounded patch. The endpoint reads a regular Git checkout
 and reports when a file list or patch hits the preview limit.
 
+## Standard MCP stdio mode
+
+To use the Rust Sandbox directly from any standard local MCP client (such as Claude Desktop, Cursor, or VS Code) without starting an HTTP listener or mDNS advertiser:
+
+```bash
+WORKSPACE_ROOT=/path/to/workspace trussium-mcp-sandbox-rs stdio
+```
+
+In `stdio` mode, the server reads newline-delimited JSON-RPC 2.0 messages (`initialize`, `notifications/initialized`, `ping`, `tools/list`, `tools/call`) from `stdin` and writes responses to `stdout` (respecting `WORKSPACE_ROOT`, `SANDBOX_ALLOWED_TOOLS`, and optional `browser`/`desktop` build features).
+
 ## Updates
 
 There are two update paths with separate trust checks. Harness worker updates
