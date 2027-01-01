@@ -47,28 +47,29 @@ discovery or a downloaded artifact as trustworthy.
 - Platform manager scripts can apply a locally supplied signed artifact,
   restart the user service, check `/health/live`, and roll back on failure.
   Harness manual update/status and signed artifact relay flows are implemented.
-  Sandbox release `v0.20.0` includes first-install `verify-install` and
-  signed worker update assets. Linux, Windows, macOS Intel, and universal
-  macOS archive jobs passed. The arm64 archive and PKG upload did not complete
-  because the arm64 package was installed on an Intel runner and failed in
-  postinstall. Sandbox PR
-  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) adds
-  native-architecture package install validation and routes the arm64 job to
-  Apple Silicon. The arm64 package and release assets still need to be rebuilt
-  after that fix. Sandbox post-merge run
+  Sandbox PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) moved
+  arm64 package install validation to Apple Silicon, and PR
+  [#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97) added
+  `set-tls` to the worker management scripts; both are merged. Release
+  `v0.21.2` (run
+  [`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+  succeeded across Linux, Windows, macOS Intel, and macOS arm64, including
+  `.deb`, `.msi`, `.pkg`, archives, and signed update assets. Sandbox post-merge
+  run
   [#195](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846725)
   passed all 10 jobs, including two-node Harness dispatch and optional desktop
-  checks. Rust tests cover signature/tamper/target/version/size/digest checks
-  and staged-file rollback. The Linux/macOS installer smoke uses a fake worker
+  checks. Rust tests cover signature/tamper/target/version/size/digest checks and
+  staged-file rollback. The Linux/macOS installer smoke uses a fake worker
   for update success and health/version-mismatch rollback; the Windows
   installer smoke does not run an update. A packaged release worker has not yet
   completed an end-to-end update followed
-  by forced rollback. The released Harness remains manual-only. Harness PR
-  [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
-  configurable automatic and maintenance-window policies; its current-head CI
-  and desktop checks passed, but it is still open and is not part of a released
-  Harness. The worker continues to enforce
-  signed artifact verification and drain active MCP calls before restart. Do
+  by forced rollback. Harness PR
+  [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) merged
+  configurable automatic and maintenance-window update policies on the Harness
+  side; the Sandbox worker continues to advertise a manual-only update
+  capability, enforce
+  signed artifact verification, and drain active MCP calls before restart. Do
   not call worker updates release-validated until installed-package update and
   rollback checks pass.
 - macOS compatibility targets the full range from 11.0 through every later

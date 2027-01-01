@@ -40,17 +40,22 @@ printf '#!/bin/sh\nprintf "%%s" "$TEST_PLATFORM"\n' > "$tmp/fakebin/uname"
 printf '#!/bin/sh\nprintf "worker-test"\n' > "$tmp/fakebin/hostname"
 cat > "$tmp/fakebin/launchctl" <<'LAUNCHCTL'
 #!/bin/sh
+if [ -n "${TEST_LAUNCHCTL_LOG:-}" ]; then printf '%s\n' "$*" >> "$TEST_LAUNCHCTL_LOG"; fi
 if [ "${1:-}" = list ]; then printf '123 0 com.trussium.mcp-sandbox\n'; fi
 exit 0
 LAUNCHCTL
-printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/systemctl"
+cat > "$tmp/fakebin/systemctl" <<'SYSTEMCTL'
+#!/bin/sh
+if [ -n "${TEST_SYSTEMCTL_LOG:-}" ]; then printf '%s\n' "$*" >> "$TEST_SYSTEMCTL_LOG"; fi
+exit 0
+SYSTEMCTL
 cat > "$tmp/fakebin/curl" <<'CURL'
 #!/bin/sh
 if [ "${TEST_HEALTH_FAILURE:-}" = 1 ]; then exit 22; fi
 node_id="${SANDBOX_NODE_ID:-unknown}"
-version=1.2.3
+version="${TEST_HEALTH_VERSION:-1.2.3}"
 if [ "${TEST_HEALTH_MISMATCH:-}" = 1 ]; then node_id=other-node; version=1.2.2; fi
-printf '{"node_id":"%s","version":"%s"}\\n' "$node_id" "$version"
+printf '{"node_id":"%s","version":"%s"}\n' "$node_id" "$version"
 exit 0
 CURL
 printf '#!/bin/sh\nexit 0\n' > "$tmp/fakebin/sleep"
@@ -110,9 +115,35 @@ for platform in Darwin Linux; do
       echo "Expected wrong node identity/version to reject the update." >&2
       exit 1
     fi
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_VERSION=v1.2.3 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null
     # The failed second update must restore the last healthy (first updated)
     # binary, since the successful first update finalized its older backup.
     grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+    tls_cert="$tmp/tls cert-$platform.pem"
+    tls_key="$tmp/tls key-$platform.pem"
+    bad_cert="$tmp/tls\"bad-$platform.pem"
+    printf 'cert fixture\n' > "$tls_cert"
+    printf 'key fixture\n' > "$tls_key"
+    printf 'bad cert fixture\n' > "$bad_cert"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" set-tls "$tmp/missing.pem" "$tls_key" >/dev/null 2>&1; then
+      echo "Expected missing TLS certificate to fail." >&2
+      exit 1
+    fi
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" set-tls "$bad_cert" "$tls_key" >/dev/null 2>&1; then
+      echo "Expected TLS certificate path with quote to fail." >&2
+      exit 1
+    fi
+    printf '  export SANDBOX_TLS_CERTFILE=old-cert\nSANDBOX_TLS_KEYFILE=old-key\n' >> "$env_file"
+    svc_log="$tmp/launchctl-$platform.log"
+    : > "$svc_log"
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_LAUNCHCTL_LOG="$svc_log" \
+      bash "$tmp/release/manage-worker.sh" set-tls "$tls_cert" "$tls_key" >/dev/null
+    test "$(stat -c %a "$env_file" 2>/dev/null || stat -f %Lp "$env_file")" = 600
+    ! grep -q 'old-cert\|old-key' "$env_file"
+    grep -Fqx "SANDBOX_TLS_CERTFILE=\"$tls_cert\"" "$env_file"
+    grep -Fqx "SANDBOX_TLS_KEYFILE=\"$tls_key\"" "$env_file"
+    grep -Fqx "SANDBOX_NODE_TOKEN=$node_token" "$env_file"
+    grep -q 'kickstart -k' "$svc_log"
   else
     test -f "$home/.config/systemd/user/trussium-mcp-sandbox.service"
     test -f "$home/.config/systemd/user/trussium-mcp-sandbox-update.service"
@@ -132,9 +163,36 @@ for platform in Darwin Linux; do
       echo "Expected wrong node identity/version to reject the update." >&2
       exit 1
     fi
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_VERSION=v1.2.3 bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null
     # The failed second update must restore the last healthy (first updated)
     # binary, since the successful first update finalized its older backup.
     grep -q 'new signed worker fixture' "$home/.local/share/trussium-mcp-sandbox/trussium-mcp-sandbox-rs"
+    tls_cert="$tmp/tls cert-$platform.pem"
+    tls_key="$tmp/tls key-$platform.pem"
+    bad_cert="$tmp/tls\"bad-$platform.pem"
+    printf 'cert fixture\n' > "$tls_cert"
+    printf 'key fixture\n' > "$tls_key"
+    printf 'bad cert fixture\n' > "$bad_cert"
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" set-tls "$tmp/missing.pem" "$tls_key" >/dev/null 2>&1; then
+      echo "Expected missing TLS certificate to fail." >&2
+      exit 1
+    fi
+    if env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" set-tls "$bad_cert" "$tls_key" >/dev/null 2>&1; then
+      echo "Expected TLS certificate path with quote to fail." >&2
+      exit 1
+    fi
+    printf '  export SANDBOX_TLS_CERTFILE=old-cert\nSANDBOX_TLS_KEYFILE=old-key\n' >> "$env_file"
+    svc_log="$tmp/systemctl-$platform.log"
+    : > "$svc_log"
+    env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_SYSTEMCTL_LOG="$svc_log" \
+      bash "$tmp/release/manage-worker.sh" set-tls "$tls_cert" "$tls_key" >/dev/null
+    test "$(stat -c %a "$env_file" 2>/dev/null || stat -f %Lp "$env_file")" = 600
+    ! grep -q 'old-cert\|old-key' "$env_file"
+    grep -Fqx "SANDBOX_TLS_CERTFILE=\"$tls_cert\"" "$env_file"
+    grep -Fqx "SANDBOX_TLS_KEYFILE=\"$tls_key\"" "$env_file"
+    grep -Fqx "SANDBOX_NODE_TOKEN=$node_token" "$env_file"
+    grep -q '^--user restart trussium-mcp-sandbox.service$' "$svc_log"
+    ! grep -q 'daemon-reload' "$svc_log"
   fi
   env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall >/dev/null
   test -f "$env_file" # uninstall preserves credentials unless purge is explicit
@@ -145,6 +203,8 @@ for platform in Darwin Linux; do
   grep -q '^SANDBOX_MDNS_ENABLED=false$' "$env_file"
   grep -q ',run_command,' "$env_file" || grep -q ',run_command$' "$env_file"
   ! grep -q '^SANDBOX_NODE_ID=' "$env_file"
+  env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" TEST_HEALTH_VERSION=v1.2.3 \
+    bash "$tmp/release/manage-worker.sh" update "$tmp/update-manifest.json" "$tmp/update-worker.bin" >/dev/null
   env HOME="$home" PATH="$tmp/fakebin:$PATH" TEST_PLATFORM="$platform" bash "$tmp/release/manage-worker.sh" uninstall --purge >/dev/null
   test ! -f "$env_file"
 done

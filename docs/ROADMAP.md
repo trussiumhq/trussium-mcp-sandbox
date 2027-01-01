@@ -24,18 +24,19 @@ or physical LAN setup has been tested.
   Their CI passed, including Linux/Windows desktop bundles, macOS PKG
   validation, and CPU/Rust two-node fleet integration. This is CI evidence;
   it does not replace testing on separate physical computers.
-- Sandbox release `v0.20.0` includes the first-install `verify-install`
-  command and signed worker update assets. Its Linux, Windows, macOS Intel, and
-  universal macOS archive jobs passed. The arm64 macOS archive and PKG were not
-  uploaded: the package install smoke ran the arm64 binary on an Intel runner
-  and failed in postinstall. Sandbox PR
-  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) moves the
-  arm64 package build/install check to Apple Silicon and adds PR-time native
-  package install/health validation for both architectures. Until that fix is
-  merged and v0.20.0 arm64 assets are rebuilt, an Apple Silicon Harness bundle
-  cannot stage the worker. This is CI packaging evidence, not physical
-  installed-worker update/rollback evidence or runtime compatibility on macOS
-  11.7.4.
+- Sandbox release `v0.21.2` (run
+  [`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+  includes the first-install `verify-install` command and signed worker update
+  assets across Linux (`x86_64` archive and `.deb`), Windows (`x86_64` zip and
+  `.msi`), macOS Intel (`x86_64` archive and `.pkg`), and macOS Apple Silicon
+  (`arm64` archive and `.pkg`). Earlier `v0.20.0` missed arm64 uploads because
+  the package install smoke ran on an Intel runner; Sandbox PR
+  [#96](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/96) fixed that
+  by moving arm64 package build/install checks to Apple Silicon, and PR
+  [#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97) added
+  `set-tls` to the worker management scripts. Both PRs are merged. This is CI
+  packaging evidence, not physical installed-worker update/rollback evidence or
+  runtime compatibility on macOS 11.7.4.
 
 ## Next milestones
 
@@ -61,12 +62,10 @@ or physical LAN setup has been tested.
    exercise update success plus health/version-mismatch rollback; the Windows
    installer smoke does not run an update. These do not replace an installed
    release-worker update/rollback test. The worker exposes a manual-only update capability. Harness PR
-   [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) adds
-   per-worker automatic and maintenance-window policies while retaining the
-   worker's signed verification and active-call drain. Its latest-head CPU/Python
-   and Rust two-node integration checks passed; general CI and desktop validation
-   remain pending, so released Harness behavior remains manual-only until PR #347
-   passes and merges. Verify activation, authenticated version confirmation,
+   [#347](https://github.com/trussiumhq/trussium-agent-harness/pull/347) merged
+   per-worker automatic and maintenance-window policies on the Harness side
+   while retaining the worker's signed verification and active-call drain.
+   Verify activation, authenticated version confirmation,
    health-check failure, and rollback on an installed packaged worker; retain
    safeguards against updating during active work.
 4. **Offline relay validation:** test Harness relay of signed update bytes on
@@ -102,11 +101,14 @@ supported macOS release, not only the versions named in this document. This
 includes macOS 11, 12, 13, 14, 15, and newer releases. Support applies to Intel
 and Apple Silicon where each macOS release supports that hardware. Release builds set a macOS 11.0
 deployment target and CI checks the resulting binary metadata on Apple Silicon
-macOS 15, including a cross-compiled Intel artifact. Release workflow [#81]
+macOS 15, including a cross-compiled Intel artifact. Release workflow
+[#81](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/51668846556)
 completed successfully, including the Intel package install/service-health
 smoke and arm64 package install/architecture checks on macOS 15 CI, plus the
-universal macOS binary archive. The arm64 service-health check was skipped on
-the x86_64 runner. The core binary
+universal macOS binary archive (the arm64 service-health check was skipped on
+the x86_64 runner in that earlier run). Subsequent release `v0.21.2` (run
+[`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+succeeded on both Intel (`x86_64`) and Apple Silicon (`arm64`) runners. The core binary
 also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
 packaged service is run on macOS 11.7.4, report full package compatibility as
 unverified. Keep Intel (`x86_64`) and Apple Silicon (`arm64`) package and test

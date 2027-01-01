@@ -431,8 +431,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn normalize_build_version(raw: Option<&'static str>) -> &'static str {
+    raw.map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.trim_start_matches('v'))
+        .filter(|v| !v.is_empty())
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
+}
+
 fn build_version() -> &'static str {
-    option_env!("TRUSSIUM_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
+    normalize_build_version(option_env!("TRUSSIUM_BUILD_VERSION"))
 }
 
 fn update_target() -> &'static str {
@@ -1154,7 +1162,7 @@ async fn node_info(State(state): State<AppState>, headers: HeaderMap) -> Respons
         .unwrap_or_else(|| vec!["all".into()]);
     Json(json!({
         "node_id": state.node_id,
-        "version": option_env!("TRUSSIUM_BUILD_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+        "version": build_version(),
         "hostname": hostname,
         "os": python_os_name(),
         "arch": python_arch_name(),
@@ -3676,5 +3684,22 @@ zUIaaj+r25pN5dH4l5mES3U=
             .await
             .unwrap();
         assert!(valid.is_some());
+    }
+
+    #[test]
+    fn normalize_build_version_strips_leading_v_and_handles_empty() {
+        assert_eq!(normalize_build_version(Some("v0.21.2")), "0.21.2");
+        assert_eq!(normalize_build_version(Some("0.21.2")), "0.21.2");
+        assert_eq!(normalize_build_version(Some("  v0.21.2  ")), "0.21.2");
+        assert_eq!(normalize_build_version(Some("")), env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            normalize_build_version(Some("   ")),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(
+            normalize_build_version(Some("v")),
+            env!("CARGO_PKG_VERSION")
+        );
+        assert_eq!(normalize_build_version(None), env!("CARGO_PKG_VERSION"));
     }
 }

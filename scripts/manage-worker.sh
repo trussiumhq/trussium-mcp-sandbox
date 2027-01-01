@@ -28,16 +28,35 @@ write_tls_env() {
   [[ -f "$target_env" ]] || { echo "Sandbox config is missing: $target_env" >&2; exit 3; }
   [[ -f "$cert_arg" && -r "$cert_arg" ]] || { echo "TLS certificate file is missing or unreadable: $cert_arg" >&2; exit 2; }
   [[ -f "$key_arg" && -r "$key_arg" ]] || { echo "TLS private key file is missing or unreadable: $key_arg" >&2; exit 2; }
-  local cert_abs key_abs tmp_env
+  local cert_abs key_abs tmp_env path
   cert_abs="$(cd "$(dirname "$cert_arg")" && pwd)/$(basename "$cert_arg")"
   key_abs="$(cd "$(dirname "$key_arg")" && pwd)/$(basename "$key_arg")"
+  for path in "$cert_arg" "$key_arg" "$cert_abs" "$key_abs"; do
+    if [[ "$path" == *$'\n'* || "$path" == *$'\r'* || "$path" == *'"'* || "$path" == *'\'* ]]; then
+      echo "TLS file paths contain characters that cannot be represented safely in the service environment." >&2
+      exit 2
+    fi
+  done
   tmp_env="$(mktemp "${target_env}.tmp.XXXXXX")"
   chmod 600 "$tmp_env"
-  grep -v -E '^(export )?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' "$target_env" > "$tmp_env" || true
-  printf 'SANDBOX_TLS_CERTFILE=%q\n' "$cert_abs" >> "$tmp_env"
-  printf 'SANDBOX_TLS_KEYFILE=%q\n' "$key_abs" >> "$tmp_env"
+  grep -v -E '^[[:space:]]*(export[[:space:]]+)?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' "$target_env" > "$tmp_env" || true
+  printf 'SANDBOX_TLS_CERTFILE="%s"\n' "$cert_abs" >> "$tmp_env"
+  printf 'SANDBOX_TLS_KEYFILE="%s"\n' "$key_abs" >> "$tmp_env"
   mv "$tmp_env" "$target_env"
   chmod 600 "$target_env"
+}
+
+sha256_prefix10() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 | awk '{print substr($1,1,10)}'
+  else
+    sha256sum | awk '{print substr($1,1,10)}'
+  fi
+}
+
+strip_leading_v() {
+  local value="$1"
+  printf '%s' "${value#"${value%%[!v]*}"}"
 }
 
 os="$(uname -s)"
@@ -80,6 +99,7 @@ if [[ "$os" == Darwin ]]; then
       set -a; source "$env_file"; set +a
       verify_output="$("$binary" verify-update "$manifest" "$artifact")"
       update_version="$(printf '%s\n' "$verify_output" | sed -n 's/^Verified signed update \([^ ]*\) for .*/\1/p')"
+      update_version="$(strip_leading_v "$update_version")"
       [[ -n "$update_version" ]] || { echo "Could not read verified update version from the worker." >&2; exit 1; }
       helper_dir="$(mktemp -d "$HOME/.local/share/trussium-mcp-sandbox/update-helper.XXXXXX")"
       helper="$helper_dir/trussium-mcp-sandbox-rs"
@@ -94,7 +114,8 @@ if [[ "$os" == Darwin ]]; then
       node_label="${SANDBOX_MDNS_HOSTNAME:-${SANDBOX_DISCOVERY_HOSTNAME:-${HOSTNAME:-$(hostname -s)}}}"
       node_label="$(printf '%s' "$node_label" | tr '[:upper:]' '[:lower:]' | sed 's/\.local\.?$//;s/\.$//')"
       node_label="${node_label%%.*}"
-      node_suffix="$(printf '%s' "$SANDBOX_NODE_ID" | shasum -a 256 | awk '{print substr($1,1,10)}')"
+      expected_node_id="${SANDBOX_NODE_ID:-}"
+      node_suffix="$(printf '%s' "$expected_node_id" | sha256_prefix10)"
       node_endpoint="${node_label:0:50}-${node_suffix}.local"
       scheme=http; [[ -z "${SANDBOX_TLS_CERTFILE:-}" ]] || scheme=https
       healthy=false
@@ -103,7 +124,9 @@ if [[ "$os" == Darwin ]]; then
           --header "Authorization: Bearer ${SANDBOX_NODE_TOKEN:-${MCP_SANDBOX_TOKEN:-}}" \
           --resolve "$node_endpoint:${PORT:-8080}:127.0.0.1" \
           "$scheme://$node_endpoint:${PORT:-8080}/node/info" 2>/dev/null || true)"
-        if [[ "$node_info" == *"\"node_id\":\"$SANDBOX_NODE_ID\""* && "$node_info" == *"\"version\":\"$update_version\""* ]]; then
+        reported_version="$(printf '%s' "$node_info" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+        reported_version="$(strip_leading_v "$reported_version")"
+        if [[ ( -z "$expected_node_id" || "$node_info" == *"\"node_id\":\"$expected_node_id\""* ) && "$reported_version" == "$update_version" ]]; then
           healthy=true
           break
         fi
@@ -170,6 +193,7 @@ elif [[ "$os" == Linux ]]; then
       set -a; source "$env_file"; set +a
       verify_output="$("$local_bin" verify-update "$manifest" "$artifact")"
       update_version="$(printf '%s\n' "$verify_output" | sed -n 's/^Verified signed update \([^ ]*\) for .*/\1/p')"
+      update_version="$(strip_leading_v "$update_version")"
       [[ -n "$update_version" ]] || { echo "Could not read verified update version from the worker." >&2; exit 1; }
       helper_dir="$(mktemp -d "$HOME/.local/share/trussium-mcp-sandbox/update-helper.XXXXXX")"
       helper="$helper_dir/trussium-mcp-sandbox-rs"
@@ -184,7 +208,8 @@ elif [[ "$os" == Linux ]]; then
       node_label="${SANDBOX_MDNS_HOSTNAME:-${SANDBOX_DISCOVERY_HOSTNAME:-${HOSTNAME:-$(hostname -s)}}}"
       node_label="$(printf '%s' "$node_label" | tr '[:upper:]' '[:lower:]' | sed 's/\.local\.?$//;s/\.$//')"
       node_label="${node_label%%.*}"
-      node_suffix="$(printf '%s' "$SANDBOX_NODE_ID" | shasum -a 256 | awk '{print substr($1,1,10)}')"
+      expected_node_id="${SANDBOX_NODE_ID:-}"
+      node_suffix="$(printf '%s' "$expected_node_id" | sha256_prefix10)"
       node_endpoint="${node_label:0:50}-${node_suffix}.local"
       scheme=http; [[ -z "${SANDBOX_TLS_CERTFILE:-}" ]] || scheme=https
       healthy=false
@@ -193,7 +218,9 @@ elif [[ "$os" == Linux ]]; then
           --header "Authorization: Bearer ${SANDBOX_NODE_TOKEN:-${MCP_SANDBOX_TOKEN:-}}" \
           --resolve "$node_endpoint:${PORT:-8080}:127.0.0.1" \
           "$scheme://$node_endpoint:${PORT:-8080}/node/info" 2>/dev/null || true)"
-        if [[ "$node_info" == *"\"node_id\":\"$SANDBOX_NODE_ID\""* && "$node_info" == *"\"version\":\"$update_version\""* ]]; then
+        reported_version="$(printf '%s' "$node_info" | sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')"
+        reported_version="$(strip_leading_v "$reported_version")"
+        if [[ ( -z "$expected_node_id" || "$node_info" == *"\"node_id\":\"$expected_node_id\""* ) && "$reported_version" == "$update_version" ]]; then
           healthy=true
           break
         fi
@@ -223,7 +250,6 @@ elif [[ "$os" == Linux ]]; then
     set-tls)
       [[ $# -eq 3 ]] || { usage >&2; exit 2; }
       write_tls_env "$env_file" "$2" "$3"
-      systemctl --user daemon-reload
       systemctl --user restart "$service"
       echo "TLS certificate and key configured; Sandbox systemd user service restarted."
       ;;
