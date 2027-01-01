@@ -103,7 +103,8 @@ struct AppState {
 #[serde(deny_unknown_fields)]
 struct McpRequest {
     jsonrpc: String,
-    id: Value,
+    #[serde(default)]
+    id: Option<Value>,
     method: String,
     #[serde(default = "empty_params")]
     params: Value,
@@ -217,8 +218,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("Signed-update rollback backup removed after health confirmation.");
         return Ok(());
     }
+    if args.as_slice() == ["stdio"] {
+        let state = build_app_state(false).await?;
+        return run_stdio_loop(&state).await;
+    }
     if !args.is_empty() {
-        return Err("Usage: trussium-mcp-sandbox-rs [pair-code|verify-update MANIFEST ARTIFACT|verify-install MANIFEST ARTIFACT|apply-update TARGET MANIFEST ARTIFACT|rollback-update TARGET|finalize-update TARGET]".into());
+        return Err("Usage: trussium-mcp-sandbox-rs [stdio|pair-code|verify-update MANIFEST ARTIFACT|verify-install MANIFEST ARTIFACT|apply-update TARGET MANIFEST ARTIFACT|rollback-update TARGET|finalize-update TARGET]".into());
     }
     let tls_cert = env::var_os("SANDBOX_TLS_CERTFILE")
         .filter(|s| !s.is_empty())
@@ -232,96 +237,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         "http"
     };
-    let root = env::var_os("WORKSPACE_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let root = fs::canonicalize(root)?;
-    let workspace = Dir::open_ambient_dir(&root, ambient_authority())?;
-    let node_id = env::var("SANDBOX_NODE_ID").unwrap_or_else(|_| hostname());
-    let token = env::var("SANDBOX_NODE_TOKEN")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .or_else(|| env::var("MCP_SANDBOX_TOKEN").ok().filter(|s| !s.is_empty()));
-    let review_token = env::var("SANDBOX_REVIEW_TOKEN")
-        .ok()
-        .filter(|value| value.len() >= 32);
-    let fleet_mode = env::var_os("SANDBOX_NODE_ID").is_some();
-    let allowed_tools = configured_tools(fleet_mode);
-    let approval_state_path = env::var_os("SANDBOX_APPROVAL_STATE_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            env::var_os("HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".local/share/trussium-mcp-sandbox/approval-nonces.sqlite3")
-        });
-    let approval_secret = env::var("SANDBOX_FLEET_APPROVAL_SECRET")
-        .ok()
-        .filter(|s| !s.is_empty());
-    let pairing_service = if tls_config.is_some() {
-        token
-            .clone()
-            .zip(approval_secret.clone())
-            .and_then(|(node_token, approval)| {
-                pairing::PairingService::new(
-                    pairing::default_state_path(),
-                    node_id.clone(),
-                    node_token,
-                    approval,
-                )
-            })
-            .map(Arc::new)
-    } else {
-        None
-    };
-    if let (true, Some(secret)) = (fleet_mode, approval_secret.as_deref()) {
-        if secret.len() < 32 {
-            return Err("fleet approval secret must be at least 32 bytes".into());
-        }
-        initialize_approval_store(&approval_state_path)?;
-    }
-    #[cfg(feature = "browser")]
-    let browser_session = Arc::new(browser::BrowserSession::default());
-    #[cfg(feature = "browser")]
-    let browser_available = match browser_session.initialize().await {
-        Ok(()) => true,
-        Err(error) => {
-            eprintln!("browser capability unavailable ({error}); continuing without browser tools");
-            false
-        }
-    };
-    #[cfg(feature = "desktop")]
-    let desktop_session = Arc::new(desktop::DesktopSession::default());
-    #[cfg(feature = "desktop")]
-    let desktop_enabled = desktop_env_enabled();
-    let state = AppState {
-        root_path: root.clone(),
-        workspace: Arc::new(workspace),
-        token,
-        review_token,
-        platform_auth: env_bool("CLOUD_RUN_IAM_AUTH"),
-        node_id,
-        approval_secret,
-        pairing: pairing_service,
-        tls_enabled: tls_config.is_some(),
-        approval_state_path,
-        allowed_tools,
-        fleet_mode,
-        node_info_requests: Arc::new(AtomicU64::new(0)),
-        update_dir: update_root(),
-        update_public_key: updater::configured_public_key().ok(),
-        update_lock: Arc::new(AsyncMutex::new(())),
-        update_gate: Arc::new(AsyncRwLock::new(())),
-        update_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        #[cfg(feature = "browser")]
-        browser: browser_session,
-        #[cfg(feature = "browser")]
-        browser_available,
-        #[cfg(feature = "desktop")]
-        desktop: desktop_session,
-        #[cfg(feature = "desktop")]
-        desktop_enabled,
-    };
+    let state = build_app_state(tls_config.is_some()).await?;
     #[cfg(feature = "browser")]
     let browser_session = state.browser.clone();
     let mut discovery_capabilities = vec!["mcp"];
@@ -429,6 +345,135 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     browser_session.close().await;
     serve_result?;
     Ok(())
+}
+
+async fn build_app_state(tls_enabled: bool) -> Result<AppState, Box<dyn std::error::Error>> {
+    let root = env::var_os("WORKSPACE_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = fs::canonicalize(root)?;
+    let workspace = Dir::open_ambient_dir(&root, ambient_authority())?;
+    let node_id = env::var("SANDBOX_NODE_ID").unwrap_or_else(|_| hostname());
+    let token = env::var("SANDBOX_NODE_TOKEN")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| env::var("MCP_SANDBOX_TOKEN").ok().filter(|s| !s.is_empty()));
+    let review_token = env::var("SANDBOX_REVIEW_TOKEN")
+        .ok()
+        .filter(|value| value.len() >= 32);
+    let fleet_mode = env::var_os("SANDBOX_NODE_ID").is_some();
+    let allowed_tools = configured_tools(fleet_mode);
+    let approval_state_path = env::var_os("SANDBOX_APPROVAL_STATE_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".local/share/trussium-mcp-sandbox/approval-nonces.sqlite3")
+        });
+    let approval_secret = env::var("SANDBOX_FLEET_APPROVAL_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty());
+    let pairing_service = if tls_enabled {
+        token
+            .clone()
+            .zip(approval_secret.clone())
+            .and_then(|(node_token, approval)| {
+                pairing::PairingService::new(
+                    pairing::default_state_path(),
+                    node_id.clone(),
+                    node_token,
+                    approval,
+                )
+            })
+            .map(Arc::new)
+    } else {
+        None
+    };
+    if let (true, Some(secret)) = (fleet_mode, approval_secret.as_deref()) {
+        if secret.len() < 32 {
+            return Err("fleet approval secret must be at least 32 bytes".into());
+        }
+        initialize_approval_store(&approval_state_path)?;
+    }
+    #[cfg(feature = "browser")]
+    let browser_session = Arc::new(browser::BrowserSession::default());
+    #[cfg(feature = "browser")]
+    let browser_available = match browser_session.initialize().await {
+        Ok(()) => true,
+        Err(error) => {
+            eprintln!("browser capability unavailable ({error}); continuing without browser tools");
+            false
+        }
+    };
+    #[cfg(feature = "desktop")]
+    let desktop_session = Arc::new(desktop::DesktopSession::default());
+    #[cfg(feature = "desktop")]
+    let desktop_enabled = desktop_env_enabled();
+    Ok(AppState {
+        root_path: root,
+        workspace: Arc::new(workspace),
+        token,
+        review_token,
+        platform_auth: env_bool("CLOUD_RUN_IAM_AUTH"),
+        node_id,
+        approval_secret,
+        pairing: pairing_service,
+        tls_enabled,
+        approval_state_path,
+        allowed_tools,
+        fleet_mode,
+        node_info_requests: Arc::new(AtomicU64::new(0)),
+        update_dir: update_root(),
+        update_public_key: updater::configured_public_key().ok(),
+        update_lock: Arc::new(AsyncMutex::new(())),
+        update_gate: Arc::new(AsyncRwLock::new(())),
+        update_pending: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        #[cfg(feature = "browser")]
+        browser: browser_session,
+        #[cfg(feature = "browser")]
+        browser_available,
+        #[cfg(feature = "desktop")]
+        desktop: desktop_session,
+        #[cfg(feature = "desktop")]
+        desktop_enabled,
+    })
+}
+
+async fn run_stdio_loop(state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut stdout = tokio::io::stdout();
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(reply) = handle_stdio_line(state, &line).await {
+            stdout.write_all(&reply).await?;
+            stdout.write_all(b"\n").await?;
+            stdout.flush().await?;
+        }
+    }
+    #[cfg(feature = "browser")]
+    state.browser.close().await;
+    Ok(())
+}
+
+async fn handle_stdio_line(state: &AppState, line: &str) -> Option<Vec<u8>> {
+    let headers = HeaderMap::new();
+    let response = process_mcp_bytes(state, &headers, line.as_bytes()).await;
+    if response.status() == StatusCode::ACCEPTED {
+        return None;
+    }
+    let bytes = to_bytes(response.into_body(), 64 * 1024 * 1024)
+        .await
+        .ok()?;
+    if bytes.is_empty() {
+        None
+    } else {
+        Some(bytes.to_vec())
+    }
 }
 
 fn normalize_build_version(raw: Option<&'static str>) -> &'static str {
@@ -1233,10 +1278,22 @@ async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> R
             );
         }
     };
-    let request: McpRequest = match serde_json::from_slice::<McpRequest>(&body) {
+    process_mcp_bytes(&state, &headers, &body).await
+}
+
+async fn process_mcp_bytes(state: &AppState, headers: &HeaderMap, body: &[u8]) -> Response {
+    if body.len() > MAX_REQUEST_BYTES {
+        return rpc_error(
+            Value::Null,
+            -32600,
+            "request too large",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        );
+    }
+    let request: McpRequest = match serde_json::from_slice::<McpRequest>(body) {
         Ok(value)
             if value.jsonrpc == "2.0"
-                && valid_request_id(&value.id)
+                && value.id.as_ref().is_none_or(valid_request_id)
                 && value.params.is_object()
                 && !value.method.is_empty()
                 && value.method.len() <= 64 =>
@@ -1252,19 +1309,35 @@ async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> R
             );
         }
     };
-    let id = request.id;
-    let valid_id = id.is_null() || id.is_string() || id.as_i64().is_some() || id.as_u64().is_some();
-    if !valid_id || !request.params.is_object() {
-        return rpc_error(
-            id,
-            -32600,
-            "invalid JSON-RPC request",
-            StatusCode::BAD_REQUEST,
-        );
-    }
+    let Some(id) = request.id else {
+        return StatusCode::ACCEPTED.into_response();
+    };
     match request.method.as_str() {
+        "initialize" => {
+            let protocol_version = request
+                .params
+                .get("protocolVersion")
+                .and_then(Value::as_str)
+                .filter(|version| matches!(*version, "2025-06-18" | "2025-03-26" | "2024-11-05"))
+                .unwrap_or("2025-03-26");
+            rpc_result(
+                id,
+                json!({
+                    "protocolVersion": protocol_version,
+                    "capabilities": {
+                        "tools": {
+                            "listChanged": false
+                        }
+                    },
+                    "serverInfo": {
+                        "name": "trussium-mcp-sandbox",
+                        "version": build_version()
+                    }
+                }),
+            )
+        }
         "ping" => rpc_result(id, json!({})),
-        "tools/list" => rpc_result(id, json!({"tools": tool_specs(&state)})),
+        "tools/list" => rpc_result(id, json!({"tools": tool_specs(state)})),
         "tools/call" => {
             let _operation = state.update_gate.read().await;
             if state.update_pending.load(Ordering::Acquire) {
@@ -1275,7 +1348,7 @@ async fn mcp(State(state): State<AppState>, headers: HeaderMap, body: Body) -> R
                     StatusCode::OK,
                 );
             }
-            call_tool(&state, &headers, id, request.params).await
+            call_tool(state, headers, id, request.params).await
         }
         method => rpc_error(
             id,
@@ -3701,5 +3774,128 @@ zUIaaj+r25pN5dH4l5mES3U=
             env!("CARGO_PKG_VERSION")
         );
         assert_eq!(normalize_build_version(None), env!("CARGO_PKG_VERSION"));
+    }
+
+    #[tokio::test]
+    async fn mcp_initialize_and_notification_follow_mcp_lifecycle() {
+        let dir = tempdir().unwrap();
+        let app = router(state(dir.path(), Some("secret"), false));
+
+        let init_response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/mcp")
+                    .header("authorization", "Bearer secret")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {
+                                "protocolVersion": "2024-11-05",
+                                "capabilities": {},
+                                "clientInfo": {"name": "test-client", "version": "1.0.0"}
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(init_response.status(), StatusCode::OK);
+        let init_body: Value =
+            serde_json::from_slice(&to_bytes(init_response.into_body(), 65536).await.unwrap())
+                .unwrap();
+        assert_eq!(init_body["result"]["protocolVersion"], "2024-11-05");
+        assert_eq!(
+            init_body["result"]["serverInfo"]["name"],
+            "trussium-mcp-sandbox"
+        );
+        assert_eq!(
+            init_body["result"]["serverInfo"]["version"],
+            build_version()
+        );
+        assert_eq!(
+            init_body["result"]["capabilities"]["tools"]["listChanged"],
+            false
+        );
+
+        let notify_response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/v1/mcp")
+                    .header("authorization", "Bearer secret")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({
+                            "jsonrpc": "2.0",
+                            "method": "notifications/initialized",
+                            "params": {}
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(notify_response.status(), StatusCode::ACCEPTED);
+        assert!(
+            to_bytes(notify_response.into_body(), 65536)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn stdio_line_handler_supports_initialize_notifications_and_tool_calls() {
+        let dir = tempdir().unwrap();
+        let app_state = state(dir.path(), None, false);
+
+        let init_bytes = handle_stdio_line(
+            &app_state,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}"#,
+        )
+        .await
+        .expect("initialize should return JSON-RPC response");
+        let init_json: Value = serde_json::from_slice(&init_bytes).unwrap();
+        assert_eq!(init_json["id"], 1);
+        assert_eq!(init_json["result"]["protocolVersion"], "2025-03-26");
+        assert_eq!(
+            init_json["result"]["serverInfo"]["name"],
+            "trussium-mcp-sandbox"
+        );
+
+        let notify = handle_stdio_line(
+            &app_state,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        )
+        .await;
+        assert!(notify.is_none(), "notifications must not emit stdout lines");
+
+        let list_bytes = handle_stdio_line(
+            &app_state,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+        )
+        .await
+        .expect("tools/list should return response");
+        let list_json: Value = serde_json::from_slice(&list_bytes).unwrap();
+        let tools = list_json["result"]["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "get_workspace_info"));
+
+        let call_bytes = handle_stdio_line(
+            &app_state,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_workspace_info","arguments":{}}}"#,
+        )
+        .await
+        .expect("tools/call should return response");
+        let call_json: Value = serde_json::from_slice(&call_bytes).unwrap();
+        assert_eq!(call_json["id"], 3);
+        assert!(call_json["result"]["structuredContent"]["working_directory"].is_string());
     }
 }
