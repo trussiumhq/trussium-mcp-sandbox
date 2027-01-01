@@ -67,9 +67,11 @@ jobs:
             target: universal-apple-darwin
     runs-on: ${{ matrix.runner }}
     permissions:
-      contents: read
+      contents: write
       id-token: write
       attestations: write
+    env:
+      TRUSSIUM_BUILD_VERSION: ${{ needs.release.outputs.tag || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -165,11 +167,44 @@ jobs:
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
+      - name: Upload attested universal macOS archive to release
+        if: needs.release.outputs.tag != '' && github.event_name == 'push' && matrix.asset == 'macos-universal'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag }}-${{ matrix.asset }}.*
       - uses: actions/upload-artifact@v4
         with:
           name: rust-release-${{ matrix.asset }}
           path: dist/trussium-mcp-sandbox-${{ needs.release.outputs.tag || format('preview-{0}', github.sha) }}-${{ matrix.asset }}.*
           if-no-files-found: error
+
+  container-release:
+    needs: release
+    if: needs.release.outputs.tag != '' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ needs.release.outputs.tag }}
+            ghcr.io/${{ github.repository }}:latest
+          build-args: |
+            TRUSSIUM_BUILD_VERSION=${{ needs.release.outputs.tag }}
 
   # GITHUB_TOKEN-created releases do not trigger another workflow from the
   # release event. Call the signed package workflow directly so every stable
