@@ -26,3 +26,12 @@ The NetworkPolicy permits ingress on port 8080 from Harness-labeled pods and per
 ## What CI establishes
 
 The Linux release job installs the DEB, checks that the expected binaries and update files exist, then removes the package. The Windows release job installs the MSI, checks its installed files, then uninstalls it. Separate worker installer checks exercise setup and service/task lifecycle behavior. These checks do not establish a full operator enrollment and authenticated MCP health flow from each installed DEB or MSI package.
+
+## Open validation work
+
+| Gap | Evidence in this repository | Owner | Next action |
+| --- | --- | --- | --- |
+| Installed DEB/MSI enrollment and authenticated health | `.github/workflows/rust-release.yml` package steps install packages and inspect files; `.github/workflows/ci.yml` separately tests worker setup/service lifecycle. Neither runs end-to-end enrollment and authenticated MCP health from each installed package. | Sandbox release maintainers | Add post-install Linux and Windows smoke checks that configure a node, start the packaged service, and verify authenticated MCP health. |
+| Kubernetes application-level connectivity | `.github/workflows/ci.yml` `container-and-k8s` builds and loads the image, applies the manifest, waits for Deployment rollout, and prints the NetworkPolicy. It does not call MCP through the Service with the test token. | Sandbox CI maintainers | After rollout, send an authenticated MCP request through the ClusterIP Service over TLS and assert the expected response. |
+| Operator image alignment | Operator v1.16.0 source default is v0.21.2 in `trussium-operator/internal/controller/mcpsandbox_resources.go`; this manifest pins v0.21.3. | Operator maintainers | Align the default when preparing the next Operator release, and regenerate its CRD description in the same change. |
+| Metrics access control | `rust/src/main.rs` `metrics` handler does not check request authorization; the sample NetworkPolicy does not admit monitoring scrapes. | Sandbox maintainers and cluster operator | Keep metrics unreachable from untrusted networks; if scraping is needed, add a restricted rule for the monitoring workload and track application-level auth separately. |
