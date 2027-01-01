@@ -2,6 +2,21 @@
 
 <!-- version list -->
 
+## v0.22.0 (2027-01-01)
+
+### Code Style
+
+- **clippy**: Replace manual_unwrap_or in initialize handler
+  ([#102](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/102),
+  [`49df46c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/49df46c3d97d6a5fab86360b4ebddd8dc3db914b))
+
+### Features
+
+- **mcp**: Add standard MCP initialize handshake and stdio transport
+  ([#102](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/102),
+  [`49df46c`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/49df46c3d97d6a5fab86360b4ebddd8dc3db914b))
+
+
 ## v0.21.3 (2027-01-01)
 
 ### Bug Fixes
