@@ -367,8 +367,12 @@ jobs:
         uses: helm/kind-action@v1
       - name: Load image and apply Kubernetes manifests
         run: |
-          docker build -t ghcr.io/trussiumhq/trussium-mcp-sandbox:latest .
-          kind load docker-image ghcr.io/trussiumhq/trussium-mcp-sandbox:latest --name chart-testing
+          set -euo pipefail
+          image="$(awk '$1 == "image:" && $2 ~ /^ghcr.io\/trussiumhq\/trussium-mcp-sandbox:/ { print $2; exit }' deploy/kubernetes.yaml)"
+          test -n "$image" || { echo "No Sandbox image found in deploy/kubernetes.yaml" >&2; exit 1; }
+          echo "Building and loading manifest image: $image"
+          docker build -t "$image" .
+          kind load docker-image "$image" --name chart-testing
           kubectl create namespace trussium-system
           kubectl -n trussium-system create secret generic trussium-mcp-sandbox \
             --from-literal=token=ci-test-token \
