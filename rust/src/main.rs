@@ -1314,14 +1314,12 @@ async fn process_mcp_bytes(state: &AppState, headers: &HeaderMap, body: &[u8]) -
     };
     match request.method.as_str() {
         "initialize" => {
-            let client_version = request
+            let protocol_version = request
                 .params
                 .get("protocolVersion")
-                .and_then(Value::as_str);
-            let protocol_version = match client_version {
-                Some(version @ ("2025-06-18" | "2025-03-26" | "2024-11-05")) => version,
-                _ => "2025-03-26",
-            };
+                .and_then(Value::as_str)
+                .filter(|version| matches!(*version, "2025-06-18" | "2025-03-26" | "2024-11-05"))
+                .unwrap_or("2025-03-26");
             rpc_result(
                 id,
                 json!({
