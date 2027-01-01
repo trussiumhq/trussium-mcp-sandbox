@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## v0.21.3 (2027-01-01)
+
+### Bug Fixes
+
+- Normalize worker version checks, harden set-tls, and refresh docs
+  ([#98](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/98),
+  [`3f3f5fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3f3f5fb20adf76c3f466bee3609ab8d9fc60ab7f))
+
+### Code Style
+
+- Format rust/src/main.rs ([#98](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/98),
+  [`3f3f5fb`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3f3f5fb20adf76c3f466bee3609ab8d9fc60ab7f))
+
+
 ## v0.21.2 (2026-12-28)
 
 ### Bug Fixes
