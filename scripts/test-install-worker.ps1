@@ -62,6 +62,27 @@ try {
     $pairPath = ($content | Select-String -Pattern 'SANDBOX_PAIRING_STATE_PATH="(.+)"').Matches[0].Groups[1].Value
     if (-not (Test-Path $pairPath)) { throw "Pair-code did not create its protected state file." }
   }
+  $tlsCert = Join-Path $temp "tls cert.pem"
+  $tlsKey = Join-Path $temp "tls key.pem"
+  Set-Content -LiteralPath $tlsCert -Value "cert fixture" -Encoding ascii
+  Set-Content -LiteralPath $tlsKey -Value "key fixture" -Encoding ascii
+  $missingFailed = $false
+  try { & (Join-Path $release "manage-worker.ps1") set-tls (Join-Path $temp "missing.pem") $tlsKey | Out-Null } catch { $missingFailed = $true }
+  if (-not $missingFailed) { throw "set-tls did not reject a missing certificate file." }
+  Add-Content -LiteralPath $envFile -Value "  export SANDBOX_TLS_CERTFILE=old-cert" -Encoding ascii
+  Add-Content -LiteralPath $envFile -Value "SANDBOX_TLS_KEYFILE=old-key" -Encoding ascii
+  & (Join-Path $release "manage-worker.ps1") set-tls $tlsCert $tlsKey | Out-Null
+  $rawBytes = [System.IO.File]::ReadAllBytes($envFile)
+  if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 0xEF -and $rawBytes[1] -eq 0xBB -and $rawBytes[2] -eq 0xBF) {
+    throw "set-tls wrote a UTF-8 BOM to node.env."
+  }
+  $tlsAcl = Get-Acl -LiteralPath $envFile
+  if (-not $tlsAcl.AreAccessRulesProtected) { throw "set-tls dropped protected ACL on node.env." }
+  $tlsContent = Get-Content -LiteralPath $envFile -Raw
+  if ($tlsContent -match "old-cert|old-key") { throw "set-tls did not replace existing TLS settings." }
+  if ($tlsContent -notmatch [regex]::Escape("SANDBOX_TLS_CERTFILE=`"$tlsCert`"")) { throw "set-tls did not write SANDBOX_TLS_CERTFILE." }
+  if ($tlsContent -notmatch [regex]::Escape("SANDBOX_TLS_KEYFILE=`"$tlsKey`"")) { throw "set-tls did not write SANDBOX_TLS_KEYFILE." }
+  if ($tlsContent -notmatch "SANDBOX_NODE_TOKEN=[0-9a-f]{64}") { throw "set-tls did not preserve SANDBOX_NODE_TOKEN." }
   & (Join-Path $release "manage-worker.ps1") uninstall
   if (-not (Test-Path $envFile)) { throw "Default uninstall unexpectedly removed saved credentials." }
 

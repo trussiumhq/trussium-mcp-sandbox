@@ -158,9 +158,10 @@ the database volume with ephemeral storage.
 Fleet nodes start with restricted tools, including `get_workspace_info` for
 read-only requests such as `pwd`; this does not enable arbitrary shell commands.
 Enable desktop capability explicitly
-with `SANDBOX_DESKTOP_ENABLED=true` and grant the process the required OS display
+with `SANDBOX_ENABLE_DESKTOP=true` and grant the process the required OS display
 and accessibility permissions. Add write, shell, or desktop tools to
-`SANDBOX_ALLOWED_TOOLS` only when needed. Do not expose the Sandbox port to the
+`SANDBOX_ALLOWED_TOOLS` only when needed (shell access in fleet mode also
+requires `SANDBOX_UNSAFE_HOST_SHELL=true`). Do not expose the Sandbox port to the
 public internet. See the [fleet node setup guide](docs/FLEET_SETUP.md)
 for configuration and security details.
 
@@ -244,12 +245,13 @@ export SANDBOX_MDNS_ENABLED=true
 export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
 # Optional on multi-network hosts: bind discovery to the LAN interface address.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
-trussium-mcp-sandbox
+trussium-mcp-sandbox-rs
 ```
 
 Fleet nodes with `SANDBOX_NODE_ID` set use a restricted tool set unless
 `SANDBOX_ALLOWED_TOOLS` explicitly grants more. Configure write, edit, shell,
-or desktop tools only when intended. The hub checks the bearer token for both
+or desktop tools only when intended. Exposing `run_command` in fleet mode also
+requires `SANDBOX_UNSAFE_HOST_SHELL=true`. The hub checks the bearer token for both
 node health and MCP calls; removing the node from the hub is not a substitute
 for rotating the token on this sandbox. Keep the service on a private network or
 authenticated VPN and protect `/metrics` with network policy when exposed.

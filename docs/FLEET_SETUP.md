@@ -132,13 +132,16 @@ or control the user service without printing credentials:
 ./manage-worker.sh restart
 ./manage-worker.sh stop
 ./manage-worker.sh start
+./manage-worker.sh set-tls CERT KEY
+./manage-worker.sh pair-code
+./manage-worker.sh update MANIFEST ARTIFACT
 ./manage-worker.sh uninstall
 ```
 
 `uninstall` stops and removes the service and per-user binary, while retaining
 the protected credential file. Add `--purge` to remove that file too. For a
 macOS `.pkg` install, the LaunchAgent and generated credentials are managed for
-the logged-in user. Use `trussium-mcp-sandbox-manage status|start|stop|restart|uninstall`
+the logged-in user. Use `trussium-mcp-sandbox-manage status|start|stop|restart|pair-code|set-tls|update|uninstall`
 for that package install; it removes the per-user LaunchAgent but leaves the
 root-owned binary at `/usr/local/bin`. On Windows, run the equivalent commands
 with `manage-worker.ps1`; use `-Purge` with `uninstall` to delete saved
@@ -170,8 +173,9 @@ compiles the Intel target, sets
 `MACOSX_DEPLOYMENT_TARGET=11.0`, and checks the produced binary's minimum OS
 metadata. The release workflow also installs each architecture's `.pkg` on its
 macOS 15 runner and checks that the per-user LaunchAgent starts and passes the
-local health endpoint. This workflow change still needs a successful GitHub
-Actions run before it counts as validation evidence. The core release binary
+local health endpoint. Release `v0.21.2` (run
+[`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+succeeded on both Intel (`x86_64`) and Apple Silicon (`arm64`). The core release binary
 has also passed a local Harness MCP smoke on macOS 15.8.1 Intel. CI does not
 run on macOS 11. The packaged service installer and runtime behavior still need
 an actual macOS 11.7.4 test before compatibility across the full macOS 11+
@@ -523,8 +527,10 @@ user can also request an immediate scan. DNS-SD advertises only the node
 ID, hostname, port, transport scheme, and capability hints—never credentials or
 workspace paths. The information is unauthenticated and can be spoofed; it does
 not grant access. The Harness verifies the selected node with its bearer token
-before saving credentials. Pairing codes, broad subnet scans, NAT traversal, and
-cloud relay are not supported.
+before saving credentials. Broad subnet scans, NAT traversal, and cloud relay
+are not supported. One-time pairing codes require verified HTTPS with a trusted
+certificate whose SAN matches the discovered endpoint hostname; plain HTTP
+pairing fails closed.
 
 An internet gateway is not required: the Harness and Sandbox can communicate
 over the same Wi-Fi access point while it has no internet uplink. The access
@@ -538,7 +544,7 @@ The Sandbox can use HTTPS when started with both `SANDBOX_TLS_CERTFILE` and
 `SANDBOX_TLS_KEYFILE`; set `PORT` to the certificate listener port. The
 certificate must be trusted by the Harness host and include the unique DNS-SD
 SRV endpoint hostname (not just the friendly display hostname) in its subject
-alternative names (SAN). The Harness advertises `https` when TLS is configured.
+alternative names (SAN). The Sandbox advertises `https` when TLS is configured.
 Without TLS,
 the bearer token and tool requests travel over plaintext HTTP and can be
 observed on the LAN. A spoofed advertisement can capture the bearer token before
@@ -555,7 +561,9 @@ read-only workspace information, files, and browser actions. The
 such as `pwd` without executing a shell. Set `SANDBOX_ALLOWED_TOOLS` to an explicit
 comma-separated list when additional tools are intended. That list replaces
 the default fleet allowlist, so include every tool the node should expose.
-Grant write, edit, and shell tools only to nodes that need them.
+Grant write, edit, and shell tools only to nodes that need them. In fleet mode,
+`run_command` is also stripped from `SANDBOX_ALLOWED_TOOLS` unless
+`SANDBOX_UNSAFE_HOST_SHELL=true` is set.
 
 If the Harness reports that `get_workspace_info` is unavailable, update the
 Sandbox package on that host and restart the service. If the host sets
@@ -590,4 +598,4 @@ The Harness sends each run's actions only to its selected node; an offline or
 unauthorized node fails closed rather than redirecting actions elsewhere. Node
 health and MCP requests use the node bearer token. Protect the metrics endpoint
 with network policy if it is exposed. For Harness UI behavior and its current
-fleet limitations, see the [Harness fleet guide](https://docs.trussiumhq.com/agent-harness/fleet-and-observability/).
+fleet limitations, see the [Harness fleet guide](https://docs.trussiumhq.com/harness/FLEET_AND_OBSERVABILITY/).

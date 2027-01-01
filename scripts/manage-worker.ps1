@@ -47,12 +47,24 @@ switch ($Action) {
     if (-not (Test-Path -LiteralPath $Artifact -PathType Leaf)) { throw "TLS private key file is missing: $Artifact" }
     $certAbs = (Resolve-Path -LiteralPath $Manifest).Path
     $keyAbs = (Resolve-Path -LiteralPath $Artifact).Path
-    $lines = Get-Content -LiteralPath $envFile | Where-Object { $_ -notmatch '^(export\s+)?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' }
+    foreach ($tlsPath in @($Manifest, $Artifact, $certAbs, $keyAbs)) {
+      if ($tlsPath.Contains('"') -or $tlsPath.Contains("`r") -or $tlsPath.Contains("`n")) {
+        throw "TLS file paths cannot contain quote or newline characters."
+      }
+    }
+    $lines = @(Get-Content -LiteralPath $envFile | Where-Object { $_ -notmatch '^\s*(export\s+)?(SANDBOX_TLS_CERTFILE|SANDBOX_TLS_KEYFILE)=' })
     $lines += "SANDBOX_TLS_CERTFILE=`"$certAbs`""
     $lines += "SANDBOX_TLS_KEYFILE=`"$keyAbs`""
     $tmpEnv = "$envFile.tmp.$([Guid]::NewGuid().ToString('N'))"
-    Set-Content -LiteralPath $tmpEnv -Value $lines -Encoding UTF8
+    [System.IO.File]::WriteAllLines($tmpEnv, [string[]]$lines, [System.Text.UTF8Encoding]::new($false))
     Move-Item -LiteralPath $tmpEnv -Destination $envFile -Force
+    $acl = Get-Acl -LiteralPath $envFile
+    $acl.SetAccessRuleProtection($true, $false)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+      [Security.Principal.WindowsIdentity]::GetCurrent().Name,
+      "FullControl", "Allow")
+    $acl.SetAccessRule($rule)
+    Set-Acl -LiteralPath $envFile $acl
     Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
     Start-ScheduledTask -TaskName $taskName
     Write-Host "TLS certificate and key configured; Sandbox scheduled task restarted."
@@ -65,7 +77,8 @@ switch ($Action) {
     if ($LASTEXITCODE -ne 0) { throw "Signed update verification failed; worker was not stopped." }
     $versionMatch = [regex]::Match(($verifyOutput -join "`n"), '^Verified signed update ([^ ]+) for ', [Text.RegularExpressions.RegexOptions]::Multiline)
     if (-not $versionMatch.Success) { throw "Could not read verified update version from the worker." }
-    $updateVersion = $versionMatch.Groups[1].Value
+    $updateVersion = $versionMatch.Groups[1].Value.TrimStart('v')
+    if ([string]::IsNullOrWhiteSpace($updateVersion)) { throw "Could not read verified update version from the worker." }
 
     $helperDir = Join-Path $root ("update-helper-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $helperDir | Out-Null
@@ -82,22 +95,26 @@ switch ($Action) {
       if ([string]::IsNullOrWhiteSpace($nodeLabel)) { $nodeLabel = $env:HOSTNAME }
       if ([string]::IsNullOrWhiteSpace($nodeLabel)) { $nodeLabel = $env:COMPUTERNAME }
       $nodeLabel = ($nodeLabel.Trim().TrimEnd('.').ToLowerInvariant() -replace '\.local$', '').Split('.')[0]
-      $nodeBytes = [Text.Encoding]::UTF8.GetBytes($env:SANDBOX_NODE_ID)
+      $expectedNodeId = if ($null -ne $env:SANDBOX_NODE_ID) { $env:SANDBOX_NODE_ID } else { "" }
+      $nodeBytes = [Text.Encoding]::UTF8.GetBytes($expectedNodeId)
       $sha256 = [Security.Cryptography.SHA256]::Create()
       try { $nodeHash = [BitConverter]::ToString($sha256.ComputeHash($nodeBytes)).Replace('-', '').ToLowerInvariant().Substring(0, 10) }
       finally { $sha256.Dispose() }
       $endpointHost = "$nodeLabel-$nodeHash.local"
       $port = if ($env:PORT) { $env:PORT } else { "8080" }
       $scheme = if ($env:SANDBOX_TLS_CERTFILE) { "https" } else { "http" }
+      $nodeToken = if (-not [string]::IsNullOrWhiteSpace($env:SANDBOX_NODE_TOKEN)) { $env:SANDBOX_NODE_TOKEN } else { $env:MCP_SANDBOX_TOKEN }
       $healthy = $false
       for ($attempt = 0; $attempt -lt 30; $attempt++) {
         $nodeInfo = & curl.exe --silent --show-error --fail --max-time 1 `
-          --header "Authorization: Bearer $($env:SANDBOX_NODE_TOKEN)" `
+          --header "Authorization: Bearer $nodeToken" `
           --resolve "${endpointHost}:${port}:127.0.0.1" "$scheme`://$endpointHost`:$port/node/info" 2>$null
         if ($LASTEXITCODE -eq 0) {
           try {
             $reportedNode = ($nodeInfo -join "`n") | ConvertFrom-Json
-            if ($reportedNode.node_id -ceq $env:SANDBOX_NODE_ID -and $reportedNode.version -ceq $updateVersion) { $healthy = $true; break }
+            $reportedVersion = if ($null -ne $reportedNode.version) { ([string]$reportedNode.version).TrimStart('v') } else { "" }
+            $nodeIdMatches = [string]::IsNullOrWhiteSpace($expectedNodeId) -or ($reportedNode.node_id -ceq $expectedNodeId)
+            if ($nodeIdMatches -and $reportedVersion -ceq $updateVersion) { $healthy = $true; break }
           } catch { }
         }
         Start-Sleep -Seconds 1
