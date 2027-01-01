@@ -124,3 +124,20 @@ Remaining Harness and Sandbox release-readiness work is tracked in
 [Harness issue #342](https://github.com/trussiumhq/trussium-agent-harness/issues/342):
 signed remote update lifecycle validation, physical-host macOS 11.7.4 and 15
 checks, and accurate documentation of completed versus unverified behavior.
+
+### Physical validation blockers
+
+**Status: blocked; no individual is assigned.** The owner role is the Sandbox
+release maintainer. The next action is to assign a maintainer with access to a
+macOS 11.7.4 Intel host and a two-host Wi-Fi LAN. Keep both checks open until
+dated evidence is recorded.
+
+- **macOS 11.7.4 Intel:** record the host model and architecture, tested
+  package version and SHA-256, package install result, LaunchAgent/service
+  health, and a Harness MCP smoke result.
+- **Physical LAN:** with the internet gateway disconnected, record discovery,
+  pairing, one approved action, fail-closed behavior after stopping the
+  Sandbox, and the manual endpoint fallback. Record the host models and
+  network conditions.
+
+These checks remain incomplete until the evidence is attached to issue #342.
