@@ -15,13 +15,16 @@ Sandbox features to the Python implementation.
 The Rust binary implements:
 
 - `GET /health/live`
-- bearer-authenticated `GET /node/info` and `GET /metrics`
+- `GET /node/info`, which requires the bearer token on configured fleet nodes
+- Prometheus `GET /metrics`, which has no application-level bearer check and
+  needs a trusted network or proxy policy
 - CPU, memory, load, disk, and optional NVIDIA device discovery
 - authenticated JSON-RPC `POST /v1/mcp` for `ping`, `tools/list`, and `tools/call`
 - workspace `get_workspace_info`, `read_file`, `write_file`, `edit_file`, `search_files`, and `run_command`
 - fleet tool allowlists, fail-closed mutation permits, and bounded workspace output
 - optional native desktop screenshot/input, visible-window listing, and application focus
-- opt-in IPv4 mDNS/DNS-SD advertising with address refresh and graceful unregister
+- IPv4 mDNS/DNS-SD advertising for configured fleet nodes, with address refresh
+  and graceful unregister
 - direct HTTPS via `SANDBOX_TLS_CERTFILE` and `SANDBOX_TLS_KEYFILE` (using `rustls`, with `https` mDNS scheme)
 - multi-stage container packaging via `Dockerfile` (with `Dockerfile.rust` kept in sync and `Dockerfile.python` retained for the Python + Playwright image)
 
@@ -70,9 +73,10 @@ are read-only.
 Browser startup is attempted when the feature is enabled. If Chrome is missing
 or cannot start, the service continues for non-browser tools and omits browser
 tools and capability from MCP and node metadata. Use `SANDBOX_CHROME_PATH` to
-override executable discovery. This is not yet full Playwright parity. Rust
-browser behavior still needs its CI smoke test, Harness contract validation,
-and broader OS/network coverage before release cutover.
+override executable discovery. Chromium-backed smoke coverage for tools and the
+stream runs in Linux CI. Browser-enabled two-node Harness routing also runs on
+Linux. Interactive browser behavior in Harness still needs validation on
+each supported platform.
 
 Chromium's own sandbox remains enabled by default. `SANDBOX_CHROME_NO_SANDBOX=1`
 is an explicit escape hatch for isolated CI/container environments that prevent
@@ -107,8 +111,10 @@ with `--features desktop` requires X11/Wayland/PipeWire/EGL development librarie
 
 ## Local build and tests
 
-Standard Rust CI runs formatting, Clippy, unit tests, and a binary build on
-Ubuntu, macOS, and Windows without browser support. A dedicated Linux CI job
+Core Rust CI runs on Ubuntu and Windows. The desktop feature matrix builds
+and tests on Ubuntu, Intel macOS, and Windows and cross-compiles Apple
+Silicon. Native display sessions and capture permissions still need
+validation on target hosts. A dedicated Linux CI job
 installs Chromium and builds, tests, and smoke-tests the optional Rust browser
 tools and authenticated screenshot stream. The browser smoke opts out of the
 Chromium sandbox only for its ephemeral hosted-runner process, which loads its
@@ -182,21 +188,17 @@ Linux CI runs this check in the `rust` job on every push and pull request.
 
 `Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` now default to
 `trussium-mcp-sandbox-rs` (`Dockerfile.python` is retained for the Python +
-Playwright image). Remaining parity and release criteria are:
+Playwright image). CI covers container packaging, Kubernetes startup, core
+MCP behavior, and two-node Harness routing. Remaining parity work includes:
 
-1. Harness two-node integration passes against Rust: identity, selected-node
-   routing, policy, approval/denial, and token rotation.
-2. Browser tools and authenticated streaming pass the Chromium-backed CI smoke
-   and the same Harness-facing integration contract.
-3. Native desktop support is tested on supported OSes, or unsupported
-   operations are clearly reported by Rust without falling back to Python.
-4. LAN discovery interoperates across supported OS/network combinations,
-   refreshes addresses, keeps multicast failure nonfatal, and retains manual
-   endpoint entry when discovery is blocked.
-5. Rust unit, container, Kubernetes, and Harness workflows pass; legacy Python
-   checks may remain during migration but are not the target release path.
-6. Benchmarks compare like-for-like workloads and images before performance or
-   memory claims are made.
+1. Validate browser tooling and authenticated streaming through the Harness on
+   supported platforms.
+2. Verify native desktop behavior and error reporting with actual user
+   sessions and OS permissions.
+3. Verify discovery, address refresh, and manual endpoint entry across the
+   physical LAN conditions listed in the [roadmap](ROADMAP.md#next-milestones).
+4. Compare equivalent workloads and images before making performance or
+   memory claims.
 
 ## Architecture notes
 

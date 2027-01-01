@@ -6,15 +6,16 @@ designed to pair with the Trussium runtime via `RemoteMCPTool` and
 
 ## Exposed Tools
 
-* **Coding (jailed to `WORKSPACE_ROOT`)**:
+* **Workspace tools**:
   * `get_workspace_info` (read-only; returns `WORKSPACE_ROOT` without invoking a shell), `read_file`, `write_file`, `edit_file`, `search_files`, `run_command`
+  * File tools are scoped to `WORKSPACE_ROOT`. Commands run with the Sandbox process's OS permissions. Leave `run_command` off the allowlist unless the deployment needs it and the host or container supplies the required isolation.
 * **Browser Computer Use (optional Rust CDP feature)**:
   * `browser_navigate`, `browser_click`, `browser_click_at`, `browser_type`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_back`, `browser_forward`, `browser_screenshot` (returns base64 PNG)
-  * `WS /v1/browser/stream`: live CDP `Page.startScreencast` JPEG frame stream, authenticated with an `Authorization: Bearer …` header.
+  * `WS /v1/browser/stream` polls PNG screenshots twice per second and sends JSON text frames. In a token-authenticated deployment, use an `Authorization: Bearer …` header.
 * **Native OS Desktop UI (optional Rust feature)**:
   * `desktop_screenshot`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `app_list_windows`, `app_focus`
-  * Select backend via `DESKTOP_BACKEND` (`macos`, `linux-x11`, `linux-wayland`, `linux-xvfb`, `windows`) or auto-detect from `sys.platform`.
-  * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) or pass `max_dim` to `desktop_screenshot` or `browser_screenshot` to proportionally downscale high-DPI/Retina PNGs for low-context local vision-language models.
+  * Enable desktop tools with `SANDBOX_ENABLE_DESKTOP=true` on a build with the Rust `desktop` feature. The Rust backend uses the host display session.
+  * Set `SCREENSHOT_MAX_DIM` (e.g. `1024`) for the default desktop screenshot size. Pass `max_dim` to `desktop_screenshot` or `browser_screenshot` to set the size for a single capture.
   * On **macOS**, grant **Screen Recording** and **Accessibility** permissions (in *System Settings → Privacy & Security*) to the Sandbox process, and keep host-native approval gates enabled.
 
 ## Hosted workspace review
@@ -53,6 +54,11 @@ mkdir -p workspace
 MCP_SANDBOX_TOKEN=dev-sandbox-token docker compose up --build
 ```
 
+This example uses a development token and publishes port 8080 on all host
+interfaces. For local-only use, change the Compose port mapping to
+`127.0.0.1:8080:8080`. Use a unique token and verified TLS when connecting from
+another host.
+
 `Dockerfile`, `compose.yaml`, and `deploy/kubernetes.yaml` default to the Rust
 service (`trussium-mcp-sandbox-rs`). `Dockerfile.python` is a legacy
 compatibility image; the Rust service is the supported runtime and release
@@ -82,13 +88,13 @@ The standalone manifest is a worker-only deployment. It expects a
 in-cluster service DNS name and make its issuing CA trusted by the Harness.
 The service is reachable inside the cluster at
 `https://trussium-mcp-sandbox.trussium-system.svc:8080/v1/mcp`; mDNS is disabled
-for this deployment. See [Kubernetes worker setup](docs/FLEET_SETUP.md#kubernetes-worker).
+for this deployment. The supplied manifest uses a disposable workspace and
+restarts its single worker when the Deployment changes. See the storage,
+network, and health checks in [Kubernetes worker setup](docs/FLEET_SETUP.md#kubernetes-worker).
 
-This manifest does not install or configure the Harness. The Operator-managed
-co-deployment path is tracked separately in
-[Operator issue #294](https://github.com/trussiumhq/trussium-operator/issues/294);
-until that work is merged and validated, do not treat Operator auto-registration
-as a secure TLS fleet connection.
+This manifest does not install or configure the Harness. The Trussium Operator
+integration is implemented and released. This remains a separate direct
+Harness-to-Service deployment path.
 
 ## Trussium Wiring
 
@@ -240,8 +246,8 @@ export MCP_SANDBOX_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsa
 export SANDBOX_NODE_TOKEN="$MCP_SANDBOX_TOKEN"
 export WORKSPACE_ROOT="/path/to/approved/workspace"
 export SANDBOX_ALLOWED_TOOLS="get_workspace_info,read_file,search_files,browser_navigate,browser_click,browser_click_at,browser_type_text,browser_scroll,browser_back,browser_forward,browser_screenshot"
-# Optional: advertise this node over the local Wi-Fi/LAN (off by default).
-export SANDBOX_MDNS_ENABLED=true
+# Rust advertises automatically when a node ID and bearer token are configured.
+# Set SANDBOX_MDNS_ENABLED=false to disable discovery.
 export SANDBOX_MDNS_HOSTNAME="gpu-worker-1" # defaults to the machine hostname
 # Optional on multi-network hosts: bind discovery to the LAN interface address.
 # export SANDBOX_DISCOVERY_INTERFACE="192.168.1.42"
