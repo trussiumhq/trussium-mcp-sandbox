@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.22.1 (2027-01-02)
+
+### Bug Fixes
+
+- **ci**: Load the Kubernetes manifest image tag
+  ([#101](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/101),
+  [`3a49fb9`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a49fb9f8994dfad9eaf4dd8230f299875b417de))
+
+### Documentation
+
+- Assign Kubernetes validation follow-ups
+  ([#101](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/101),
+  [`3a49fb9`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a49fb9f8994dfad9eaf4dd8230f299875b417de))
+
+- Assign physical validation follow-up
+  ([#99](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/99),
+  [`d46c459`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d46c459b864d60e6d72885e0c9aea413bfdd4557))
+
+- Clarify Kubernetes deployment validation
+  ([#101](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/101),
+  [`3a49fb9`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a49fb9f8994dfad9eaf4dd8230f299875b417de))
+
+- Clarify Sandbox Kubernetes operations
+  ([#101](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/101),
+  [`3a49fb9`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/3a49fb9f8994dfad9eaf4dd8230f299875b417de))
+
+- Refresh Sandbox release readiness guidance
+  ([#99](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/99),
+  [`d46c459`](https://github.com/trussiumhq/trussium-mcp-sandbox/commit/d46c459b864d60e6d72885e0c9aea413bfdd4557))
+
+
 ## v0.22.0 (2027-01-01)
 
 ### Code Style
