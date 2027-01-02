@@ -24,7 +24,9 @@ spec:
         fsGroup: 10001
       containers:
         - name: mcp-sandbox
-          image: ghcr.io/trussiumhq/trussium-mcp-sandbox:latest
+          # Keep this sample reproducible. Update the pinned tag as part of
+          # the release process after validating the new image.
+          image: ghcr.io/trussiumhq/trussium-mcp-sandbox:v0.21.3
           ports:
             - containerPort: 8080
               name: mcp
