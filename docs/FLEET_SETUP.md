@@ -88,10 +88,17 @@ different labels or a different namespace, adjust the policy narrowly and
 validate it with your cluster's CNI. Kubernetes Service DNS provides routing,
 not identity or authorization: bearer authentication, per-node approval
 secrets, tool allowlists, workspace scope, and user-selected run targets still
-apply. The Operator's auto-registration path is tracked in
-[Operator issue #294](https://github.com/trussiumhq/trussium-operator/issues/294);
-until its TLS and CI work is merged and validated, keep the secure direct
-Harness-to-Service flow described here as the reference path.
+apply. The standalone manifest uses `emptyDir` for `/workspace`, so files are lost
+when its pod is replaced. The approval nonce database uses a separate
+`ReadWriteOnce` claim. Keep this deployment at one replica: its `Recreate`
+strategy stops the old pod before mounting that claim on the replacement, so
+updates interrupt service. Both probes call `GET /health/live`; verify
+authenticated `GET /node/info` and MCP tool listing from the Harness after
+deployment. Restrict `GET /metrics` to trusted monitoring clients with a
+network or proxy policy because it does not check the MCP bearer token.
+
+The Trussium Operator integration is implemented and released. The standalone
+manifest described here remains a separate direct Harness-to-Service path.
 
 To run the Rust port from the repository root, keep the same node environment
 variables and start it with `cargo run --release --manifest-path rust/Cargo.toml`.
@@ -173,8 +180,8 @@ compiles the Intel target, sets
 `MACOSX_DEPLOYMENT_TARGET=11.0`, and checks the produced binary's minimum OS
 metadata. The release workflow also installs each architecture's `.pkg` on its
 macOS 15 runner and checks that the per-user LaunchAgent starts and passes the
-local health endpoint. Release `v0.21.2` (run
-[`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+local health endpoint. Release `v0.21.3` (run
+[`53070631915`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/53070631915))
 succeeded on both Intel (`x86_64`) and Apple Silicon (`arm64`). The core release binary
 has also passed a local Harness MCP smoke on macOS 15.8.1 Intel. CI does not
 run on macOS 11. The packaged service installer and runtime behavior still need

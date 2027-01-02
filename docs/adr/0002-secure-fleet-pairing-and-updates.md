@@ -52,8 +52,8 @@ discovery or a downloaded artifact as trustworthy.
   arm64 package install validation to Apple Silicon, and PR
   [#97](https://github.com/trussiumhq/trussium-mcp-sandbox/pull/97) added
   `set-tls` to the worker management scripts; both are merged. Release
-  `v0.21.2` (run
-  [`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+  `v0.21.3` (run
+  [`53070631915`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/53070631915))
   succeeded across Linux, Windows, macOS Intel, and macOS arm64, including
   `.deb`, `.msi`, `.pkg`, archives, and signed update assets. Sandbox post-merge
   run

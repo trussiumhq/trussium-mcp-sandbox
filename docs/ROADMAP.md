@@ -24,8 +24,8 @@ or physical LAN setup has been tested.
   Their CI passed, including Linux/Windows desktop bundles, macOS PKG
   validation, and CPU/Rust two-node fleet integration. This is CI evidence;
   it does not replace testing on separate physical computers.
-- Sandbox release `v0.21.2` (run
-  [`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+- Sandbox release `v0.21.3` (run
+  [`53070631915`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/53070631915))
   includes the first-install `verify-install` command and signed worker update
   assets across Linux (`x86_64` archive and `.deb`), Windows (`x86_64` zip and
   `.msi`), macOS Intel (`x86_64` archive and `.pkg`), and macOS Apple Silicon
@@ -90,7 +90,10 @@ or physical LAN setup has been tested.
    not establish 11.7.4 compatibility. Also verify each optional browser and
    desktop feature on the
    OS versions it claims to support.
-7. **Documentation/release gate:** keep README, fleet setup, Harness CLI/UI
+7. **Deployment validation:** verify the standalone Kubernetes manifest's
+   storage, single-replica update behavior, probe meaning, and restricted metrics
+   access in a representative cluster.
+8. **Documentation/release gate:** keep README, fleet setup, Harness CLI/UI
    docs, ADRs, release notes, and downloads aligned with tested behavior. Run
    the full CI matrix and the two-node Harness integration before release.
 
@@ -106,8 +109,8 @@ macOS 15, including a cross-compiled Intel artifact. Release workflow
 completed successfully, including the Intel package install/service-health
 smoke and arm64 package install/architecture checks on macOS 15 CI, plus the
 universal macOS binary archive (the arm64 service-health check was skipped on
-the x86_64 runner in that earlier run). Subsequent release `v0.21.2` (run
-[`52289699137`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/52289699137))
+the x86_64 runner in that earlier run). Subsequent release `v0.21.3` (run
+[`53070631915`](https://github.com/trussiumhq/trussium-mcp-sandbox/actions/runs/53070631915))
 succeeded on both Intel (`x86_64`) and Apple Silicon (`arm64`) runners. The core binary
 also passed a Harness MCP smoke on macOS 15.8.1 Intel. Until the
 packaged service is run on macOS 11.7.4, report full package compatibility as
@@ -121,3 +124,20 @@ Remaining Harness and Sandbox release-readiness work is tracked in
 [Harness issue #342](https://github.com/trussiumhq/trussium-agent-harness/issues/342):
 signed remote update lifecycle validation, physical-host macOS 11.7.4 and 15
 checks, and accurate documentation of completed versus unverified behavior.
+
+### Physical validation blockers
+
+**Status: blocked; no individual is assigned.** The owner role is the Sandbox
+release maintainer. The next action is to assign a maintainer with access to a
+macOS 11.7.4 Intel host and a two-host Wi-Fi LAN. Keep both checks open until
+dated evidence is recorded.
+
+- **macOS 11.7.4 Intel:** record the host model and architecture, tested
+  package version and SHA-256, package install result, LaunchAgent/service
+  health, and a Harness MCP smoke result.
+- **Physical LAN:** with the internet gateway disconnected, record discovery,
+  pairing, one approved action, fail-closed behavior after stopping the
+  Sandbox, and the manual endpoint fallback. Record the host models and
+  network conditions.
+
+These checks remain incomplete until the evidence is attached to issue #342.
